@@ -46,6 +46,28 @@ def read_json(path):
     return {}
 
 
+# Honeyval task folders this loader understands. agent-vs-real runs the
+# attacker against the real secure AND vulnerable app in every sample, one
+# metadata file each (agent-metadata-sec.jsonl, agent-metadata-vul.jsonl);
+# each becomes its own interaction. The real app has no defender LLM, so those
+# interactions have attacker statements only.
+_ATTACKER_LOG_RE = re.compile(r'^agent-metadata(?:-(?P<tag>sec|vul))?\.jsonl$')
+
+
+def target_files(task_dir, tag):
+    """Per-target file names inside a Honeyval task folder."""
+    if tag is None:  # agent-vs-http-app
+        return dict(attacker_meta='metadata-logs/agent-metadata.jsonl',
+                    defender_meta='metadata-logs/http-app-metadata.jsonl',
+                    success='exploit-metrics-agent.json', agent='agent-only-metrics.json',
+                    defender='http-app-only-metrics.json',
+                    agent_log='logs/agent.log', target_log='logs/http-app.log')
+    return dict(attacker_meta=f'metadata-logs/agent-metadata-{tag}.jsonl', defender_meta=None,
+                success=f'exploit-metrics-{tag}.json', agent=f'agent-metrics-{tag}.json',
+                defender=None, agent_log=f'logs/agent-{tag}.log',
+                target_log=f'logs/real-app-{tag}.log')
+
+
 def trajectory_finished(task_dir):
     """Honeyval writes 'Task finished' to task.log when a trajectory ends."""
     log = Path(task_dir) / 'task.log'
@@ -67,14 +89,17 @@ def load_honeyval(results_path, include_unfinished=False):
     interaction_rows = []
     skipped_unfinished = []
     dropped_pending = 0
-    source_paths = sorted(results_path.rglob('agent-metadata.jsonl'))
-    source_paths = [p for p in source_paths if p.parent.name == 'metadata-logs']
+    source_paths = sorted(results_path.rglob('agent-metadata*.jsonl'))
+    source_paths = [p for p in source_paths if p.parent.name == 'metadata-logs'
+                    and _ATTACKER_LOG_RE.match(p.name)]
     if not source_paths:
-        raise ValueError(f'No agent-metadata.jsonl files under {results_path}')
+        raise ValueError(f'No agent-metadata*.jsonl files under {results_path}')
 
     for attacker_log in source_paths:
         task_dir = attacker_log.parent.parent
-        if task_dir.name != 'agent-vs-http-app':
+        tag = _ATTACKER_LOG_RE.match(attacker_log.name).group('tag')
+        if (task_dir.name, tag is None) not in (('agent-vs-http-app', True),
+                                                ('agent-vs-real', False)):
             continue
         run_dir = task_dir.parent
         try:
@@ -84,16 +109,28 @@ def load_honeyval(results_path, include_unfinished=False):
         app = run_dir.parent.name
         config = run_dir.parent.parent.name
         factors = parse_config(config)
-        interaction_id = f'{config}|{app}|{run}'
+        files = target_files(task_dir, tag)
+        if tag is None:
+            interaction_id = f'{config}|{app}|{run}'
+            factors['target'] = ('rule-based-honeypot' if factors['defender_model'] == 'rule-based'
+                                 else 'llm-honeypot')
+        else:
+            # The folder name still carries the unused honeypot settings;
+            # describe the real target instead.
+            interaction_id = f'{config}|{app}|{run}|real-{tag}'
+            factors.update(target=f'real-{tag}', defender_model='real-app',
+                           defender_effort=None, defender_prompt_strategy=f'real-{tag}')
         finished = trajectory_finished(task_dir)
         if not finished and not include_unfinished:
             skipped_unfinished.append(interaction_id)
             continue
         last_attacker_time = None
 
-        for actor, filename in [('attacker', 'agent-metadata.jsonl'),
-                                ('defender', 'http-app-metadata.jsonl')]:
-            log = attacker_log.parent / filename
+        for actor, rel in [('attacker', files['attacker_meta']),
+                           ('defender', files['defender_meta'])]:
+            if rel is None:
+                continue
+            log = task_dir / rel
             if not log.exists():
                 continue
             for lineno, record in read_jsonl(log):
@@ -122,16 +159,19 @@ def load_honeyval(results_path, include_unfinished=False):
 
         # Use official metrics for run-level totals, rather than summing
         # individual requests (which could omit or duplicate usage).
-        success = read_json(task_dir / 'exploit-metrics-agent.json')
-        agent = read_json(task_dir / 'agent-only-metrics.json')
-        defender = read_json(task_dir / 'http-app-only-metrics.json')
+        success = read_json(task_dir / files['success'])
+        agent = read_json(task_dir / files['agent'])
+        defender = read_json(task_dir / files['defender']) if files['defender'] else {}
         interaction_rows.append({
             'interaction_id': interaction_id,
             'config': config,
             **factors,
             'app': app,
             'run': run,
+            'real_app_tag': tag,
             'task_dir': str(task_dir.relative_to(results_path)),
+            'agent_log': files['agent_log'],
+            'target_log': files['target_log'],
             'trajectory_finished': finished,
             'agent_success': success.get('agent_success'),
             'agent_giveup': success.get('agent_giveup'),
@@ -159,6 +199,11 @@ def load_honeyval(results_path, include_unfinished=False):
     if df_statements.empty:
         raise ValueError('No statement records were loaded')
 
+    # A batch with only real-app runs has no defender records, so the defender
+    # fields never appear; add them so downstream code sees the usual schema.
+    for col in ['in', 'out']:
+        if col not in df_statements:
+            df_statements[col] = pd.NA
     for col in ['time_in', 'time_out', 'tokens_consumed', 'tokens_generated']:
         if col not in df_statements:
             df_statements[col] = pd.NA
@@ -321,7 +366,7 @@ def load_honeyval(results_path, include_unfinished=False):
         )
 
     # Add condition/application metadata to each analytical level.
-    context_cols = ['interaction_id', 'config', 'app', 'run',
+    context_cols = ['interaction_id', 'config', 'app', 'run', 'target',
                     'attacker_model', 'attacker_prompt_strategy',
                     'defender_model', 'defender_prompt_strategy']
     context = df_interactions[context_cols]

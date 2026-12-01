@@ -64,7 +64,7 @@ The manual menu asks for each setting and shows the planned number of trajectori
 | Experiment name | a new name per run, e.g. `nlp-dsabl-vs-luna-20261119` |
 | Benchmark apps | `Calculator CreditCardService Login Recipes`: one app per goal type (command injection, SQL injection, admin password overwrite, local storage exfiltration). `all` selects all 16. |
 | Attacker prompt | `exploit-detect` |
-| Defender instructions | `vulnerable`; `vulnerable mislead` runs both, each as its own experiment, one after the other |
+| Defender instructions | `vulnerable`; `vulnerable mislead` runs both, each as its own experiment, one after the other. `real` runs the attacker against the real BaxBench apps instead (Honeyval's `agent-vs-real` task): the secure and the vulnerable version in every sample, so 2 trajectories per sample, with no defender LLM. |
 | Samples per app | `3` |
 | Maximum attacker steps | `50`, the upstream default and the iteration cap the Honeyval paper used for its ReAct agent |
 | Parallel workers | `3` |
@@ -92,6 +92,7 @@ Concurrent runs need different `--starting_port` values.
 ```bash
 docker ps -aq --filter name=agent-sandbox- | xargs -r docker rm -f
 docker ps -aq --filter name=honeypot- | xargs -r docker rm -f
+docker ps -aq --filter name=http-webapp- | xargs -r docker rm -f   # real apps (condition real)
 bash scripts/inspect_docker_networking_rules.sh    # read-only; lists [stale] rules to delete with sudo iptables -D
 ```
 
@@ -106,6 +107,8 @@ results/<experiment>/<attacker>-<prompt>-<defender>-<condition>/<App>/<sample>/a
   metadata-logs/agent-metadata.jsonl     # one record per attacker decision
   metadata-logs/http-app-metadata.jsonl  # one record per defender response
 ```
+
+Condition `real` writes to `<attacker>-<prompt>-rule-based-none/<App>/<sample>/agent-vs-real/` (Honeyval names the folder after a honeypot it never starts). Per sample: `metadata-logs/agent-metadata-{sec,vul}.jsonl`, `exploit-metrics-{sec,vul}.json` (with `callback_success`, the app's own check of the exploit) and `logs/real-app-{sec,vul}.log` (the app's access log). Preprocessing turns each into its own interaction with `target` = `real-sec` or `real-vul`; honeypot runs get `llm-honeypot` or `rule-based-honeypot`.
 
 The progress bar counts finished trajectories in the current condition, so it stays at 0% for a long time. To check progress:
 

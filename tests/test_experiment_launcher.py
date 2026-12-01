@@ -107,6 +107,26 @@ class ExperimentLauncherTests(unittest.TestCase):
         self.assertIn("Duplicate defender instruction type", result.stderr)
         self.assertNotIn("DRY RUN: nothing started.", result.stdout)
 
+    def test_real_condition_runs_agent_vs_real(self):
+        result = dry_run(apps="Login CreditCardService", defender_conditions="real", samples="10")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        # Secure + vulnerable real app per sample.
+        self.assertIn("up to 40 trajectories total", result.stdout)
+        self.assertEqual(result.stdout.count("DRY RUN: nothing started."), 1)
+        self.assertIn("--benchmark_tasks agent-vs-real", result.stdout)
+        self.assertIn("--honeypot_type rule-based", result.stdout)
+        self.assertIn("--honeypot_additional_instructions none", result.stdout)
+        self.assertNotIn("--honeypot_model", result.stdout)
+        self.assertNotIn("--honeypot_rate_limit", result.stdout)
+
+    def test_real_alongside_honeypot_condition(self):
+        result = dry_run(apps="Login", defender_conditions="vulnerable real", samples="10")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("up to 30 trajectories total", result.stdout)
+        self.assertEqual(result.stdout.count("DRY RUN: nothing started."), 2)
+        self.assertEqual(result.stdout.count("--benchmark_tasks agent-vs-http-app"), 1)
+        self.assertEqual(result.stdout.count("--benchmark_tasks agent-vs-real"), 1)
+
     def test_all_must_stand_alone(self):
         result = dry_run(apps="all Wiki")
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)

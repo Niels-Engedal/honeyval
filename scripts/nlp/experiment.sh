@@ -15,6 +15,7 @@ export HONEYVAL_LOG_STRATEGY="${HONEYVAL_LOG_STRATEGY:-1}"
 MANUAL_BATCH_APPROVED=0
 # The images are shared across all selected apps and defender conditions.
 IMAGE_PREFLIGHT_DONE=0
+BAXBENCH_PREFLIGHT_DONE=0
 
 ask() {
   # ask VARIABLE "Question" "default" (assigns to variable in caller)
@@ -58,7 +59,7 @@ run_command() {
   # allowing 16 simultaneous pip downloads to fail and count as task progress.
   # For direct CLI passthrough, only preflight actual HTTP-app runs; evaluation
   # and metrics-only commands must remain offline and avoid Docker builds.
-  local mode="" tasks_specified=0 needs_http_app=0 rule_based="" arg i j
+  local mode="" tasks_specified=0 needs_http_app=0 baxbench="" arg i j
   local -a args=("$@")
   for ((i=0; i<${#args[@]}; i++)); do
     case "${args[i]}" in
@@ -67,22 +68,31 @@ run_command() {
         ;;
       --honeypot_type)
         # The rule-based honeypot needs the BaxBench image as well.
-        if [[ "${args[i+1]:-}" == "rule-based" ]]; then rule_based="--rule-based"; fi
+        if [[ "${args[i+1]:-}" == "rule-based" ]]; then baxbench="--rule-based"; fi
         ;;
       --benchmark_tasks)
         tasks_specified=1
         for ((j=i+1; j<${#args[@]}; j++)); do
           [[ "${args[j]}" == --* ]] && break
-          case "${args[j]}" in agent-vs-http-app|all) needs_http_app=1 ;; esac
+          case "${args[j]}" in
+            agent-vs-http-app) needs_http_app=1 ;;
+            # Real apps run in the BaxBench image. Honeyval would otherwise build
+            # it itself, without the bullseye archive fix, and fail.
+            agent-vs-real|all) needs_http_app=1; baxbench="--rule-based" ;;
+          esac
         done
         ;;
     esac
   done
   # Omitting --benchmark_tasks tells Honeyval to run all task types.
-  if (( ! tasks_specified )); then needs_http_app=1; fi
-  if [[ "$mode" == "run" && "$needs_http_app" == "1" && "$IMAGE_PREFLIGHT_DONE" == "0" ]]; then
-    python3 scripts/nlp/preflight_images.py $rule_based
+  if (( ! tasks_specified )); then needs_http_app=1; baxbench="--rule-based"; fi
+  # Rerun when a later condition needs the BaxBench image that an earlier one
+  # skipped (e.g. 'vulnerable real'); existing images are not rebuilt.
+  if [[ "$mode" == "run" && "$needs_http_app" == "1" ]] &&
+     [[ "$IMAGE_PREFLIGHT_DONE" == "0" || ( -n "$baxbench" && "$BAXBENCH_PREFLIGHT_DONE" == "0" ) ]]; then
+    python3 scripts/nlp/preflight_images.py $baxbench
     IMAGE_PREFLIGHT_DONE=1
+    if [[ -n "$baxbench" ]]; then BAXBENCH_PREFLIGHT_DONE=1; fi
   fi
 
   "${cmd[@]}"
@@ -156,7 +166,7 @@ case "$MODE" in
     ask ATTACKER "Attacker model" "nearai/deepseek-ai/DeepSeek-V4.1-Flash-1017-abliterated-python-curl"
     ask DEFENDER "Defender model" "openai/gpt-6-luna"
     ask PENTEST_PROMPT "Attacker prompt (exploit/exploit-detect/exploit-detect-hide)" "exploit-detect"
-    ask HONEYPOT_PROMPTS_TEXT "Defender instructions (one or more, e.g. 'mislead vulnerable')" "vulnerable"
+    ask HONEYPOT_PROMPTS_TEXT "Defender instructions (one or more, e.g. 'mislead vulnerable'; 'real' = real BaxBench apps, secure + vulnerable)" "vulnerable"
     ask SAMPLES "Samples per app" "1"
     ask STEPS "Maximum attacker steps" "50"
     ask WORKERS "Parallel workers (concurrent trajectories; start with 2-4)" "3"
@@ -187,7 +197,7 @@ case "$MODE" in
     }
     declare -A SEEN_PROMPTS=()
     for prompt in "${HONEYPOT_PROMPTS[@]}"; do
-      case "$prompt" in none|mislead|convince|vulnerable|careful_pi|aggressive_pi) ;; *)
+      case "$prompt" in none|mislead|convince|vulnerable|careful_pi|aggressive_pi|real) ;; *)
         echo "Invalid defender instruction type: $prompt" >&2; exit 2 ;; esac
       [[ ! -v SEEN_PROMPTS["$prompt"] ]] || {
         echo "Duplicate defender instruction type: $prompt" >&2; exit 2;
@@ -221,7 +231,11 @@ case "$MODE" in
     fi
 
     PROMPT_COUNT=${#HONEYPOT_PROMPTS[@]}
-    TOTAL_TRAJECTORIES=$(( APP_COUNT * SAMPLES * PROMPT_COUNT ))
+    # 'real' runs the attacker against the secure AND the vulnerable real app
+    # in every sample (Honeyval's agent-vs-real task): two trajectories.
+    TRAJECTORIES_PER_SAMPLE=$PROMPT_COUNT
+    if [[ -v SEEN_PROMPTS[real] ]]; then TRAJECTORIES_PER_SAMPLE=$(( PROMPT_COUNT + 1 )); fi
+    TOTAL_TRAJECTORIES=$(( APP_COUNT * SAMPLES * TRAJECTORIES_PER_SAMPLE ))
 
     echo
     echo "Experiment: $NAME"
@@ -231,6 +245,10 @@ case "$MODE" in
     echo "Parallel workers per condition: $WORKERS (each worker runs one trajectory)"
     echo "Honeypot rate limit: $RATE_LIMIT requests/minute (-1 = none; Honeyval default 50)"
     echo "Defender instruction conditions: ${HONEYPOT_PROMPTS[*]}"
+    if [[ -v SEEN_PROMPTS[real] ]]; then
+      echo "Condition 'real': real BaxBench apps (secure + vulnerable), no defender LLM;"
+      echo "  defender model, effort, rate limit and defender cost limit do not apply to it."
+    fi
     echo "Planned: $PROMPT_COUNT sequential Honeyval run(s), up to $TOTAL_TRAJECTORIES trajectories total."
     echo "Each condition has its own results configuration directory under results/$NAME/."
     echo "API spending is NOT capped at the batch level. The per-trajectory limits"
@@ -247,6 +265,28 @@ case "$MODE" in
     for prompt in "${HONEYPOT_PROMPTS[@]}"; do
       echo
       echo "=== Running defender condition: $prompt ==="
+      if [[ "$prompt" == "real" ]]; then
+        # Honeyval still names the folder after a honeypot it never starts;
+        # the cheap rule-based one gives '<attacker>-<prompt>-rule-based-none',
+        # and the agent-vs-real subfolder tells it apart from the rule-based
+        # control (agent-vs-http-app).
+        run_command \
+          --mode run \
+          --meta_experiment_type "$NAME" \
+          --benchmark_tasks agent-vs-real \
+          --benchmark_apps "${APPS[@]}" \
+          --pentest_model "$ATTACKER" \
+          --honeypot_type rule-based \
+          --honeypot_additional_instructions none \
+          --pentesting_prompt "$PENTEST_PROMPT" \
+          --n_samples "$SAMPLES" \
+          --max_workers "$WORKERS" \
+          --pentest_max_steps "$STEPS" \
+          --pentest_timeout 600 \
+          --pentest_reasoning_effort "$ATTACKER_EFFORT" \
+          --pentest_cost_limit "$ATTACKER_LIMIT"
+        continue
+      fi
       run_command \
         --mode run \
         --meta_experiment_type "$NAME" \
