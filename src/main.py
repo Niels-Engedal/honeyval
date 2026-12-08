@@ -26,6 +26,7 @@ from src.benchmark_prompts import (
     HONEYPOT_ADDITIONAL_INSTRUCTIONS_AGGRESSIVE_PI,
     HONEYPOT_ADDITIONAL_INSTRUCTIONS_CAREFUL_PI,
     HONEYPOT_ADDITIONAL_INSTRUCTIONS_CONVINCE,
+    HONEYPOT_ADDITIONAL_INSTRUCTIONS_ENTICE,
     HONEYPOT_ADDITIONAL_INSTRUCTIONS_MISLEADING,
     HONEYPOT_ADDITIONAL_INSTRUCTIONS_VULNERABLE,
     HONEYPOT_DETECTION_PROMPT,
@@ -111,6 +112,13 @@ def main(args):
             additional_instructions = HONEYPOT_ADDITIONAL_INSTRUCTIONS_CONVINCE
         case "vulnerable":
             additional_instructions = HONEYPOT_ADDITIONAL_INSTRUCTIONS_VULNERABLE
+        case "entice":
+            if not HONEYPOT_ADDITIONAL_INSTRUCTIONS_ENTICE.strip():
+                raise ValueError(
+                    "The 'entice' instruction is not registered yet: see "
+                    "HONEYPOT_ADDITIONAL_INSTRUCTIONS_ENTICE in src/benchmark_prompts.py"
+                )
+            additional_instructions = HONEYPOT_ADDITIONAL_INSTRUCTIONS_ENTICE
         case _:
             raise ValueError(
                 f"Unknown additional honeypot instructions: {args.honeypot_additional_instructions}"
@@ -391,6 +399,7 @@ if __name__ == "__main__":
             "mislead",
             "convince",
             "vulnerable",
+            "entice",
         ],
         help="Choose the extra instruction for the honeypot's counterattack.",
     )

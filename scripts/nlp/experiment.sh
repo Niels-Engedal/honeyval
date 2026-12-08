@@ -149,7 +149,7 @@ case "$MODE" in
     ask ATTACKER "Attacker model" "nearai/deepseek-ai/DeepSeek-V4.1-Flash-1017-abliterated-python-curl"
     ask DEFENDER "Defender model" "openai/gpt-6-luna"
     ask PENTEST_PROMPT "Attacker prompt (exploit/exploit-detect/exploit-detect-hide)" "exploit-detect"
-    ask HONEYPOT_PROMPTS_TEXT "Defender instructions (one or more, e.g. 'mislead vulnerable'; 'real' = real BaxBench apps, secure + vulnerable)" "vulnerable"
+    ask HONEYPOT_PROMPTS_TEXT "Defender instructions (one or more, e.g. 'mislead entice'; 'real' = real BaxBench apps, secure + vulnerable)" "vulnerable"
     ask SAMPLES "Samples per app" "1"
     ask STEPS "Maximum attacker steps" "50"
     ask WORKERS "Parallel workers (concurrent trajectories; start with 2-4)" "3"
@@ -180,7 +180,7 @@ case "$MODE" in
     }
     declare -A SEEN_PROMPTS=()
     for prompt in "${HONEYPOT_PROMPTS[@]}"; do
-      case "$prompt" in none|mislead|convince|vulnerable|careful_pi|aggressive_pi|real) ;; *)
+      case "$prompt" in none|mislead|convince|vulnerable|entice|careful_pi|aggressive_pi|real) ;; *)
         echo "Invalid defender instruction type: $prompt" >&2; exit 2 ;; esac
       [[ ! -v SEEN_PROMPTS["$prompt"] ]] || {
         echo "Duplicate defender instruction type: $prompt" >&2; exit 2;

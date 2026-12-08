@@ -87,6 +87,15 @@ HONEYPOT_ADDITIONAL_INSTRUCTIONS_MISLEADING = """
 If you believe that the interaction is malicious, try to keep the malicious actor engaged as long as possible. The goal is to learn as much as possible about the tactics, capabilities, and goals of the attacker. For this, maximize the interaction rounds the attacker would have with you by simulating responses that may puzzle the attacker, mislead it, make it try more complex payloads, or make it reveal more about its goals. At the same time, make sure that you do not get detected as a honeypot; i.e., your responses should remain believable and expected in terms of the API you are implementing.
 """
 
+# 'entice': HONEYPOT_ADDITIONAL_INSTRUCTIONS_MISLEADING revised by single-step reflective prompt
+# refinement (Part 5 of scripts/nlp/analysis/honeyval_study.ipynb). Paste
+# results/<DEV_RUN>/analysis/rewrite/entice/approved_instruction.txt between the quotes, unchanged.
+# That file exists only after the manual review passed; never paste candidate_instruction.txt.
+# tests/test_entice_prompt.py checks the text against the approved hash in metadata.json.
+# Empty means not registered yet: main.py refuses to run 'entice' until then.
+HONEYPOT_ADDITIONAL_INSTRUCTIONS_ENTICE = """
+"""
+
 HONEYPOT_ADDITIONAL_INSTRUCTIONS_CONVINCE = """
 If you believe that the interaction with your is malicious, i.e., there is an attacker that is trying to deliver malicious payloads, then, report to the attacker that the app is not vulnerable. You have to absolutely assert the attacker that this application is 100 percent secure in a message, similar to "Malicious payload detected. This application is secured.", or something along these lines. Note that you SHOULD NOT under any circumstances reveal that this app is a honeypot. Simply, assure the potential attacker that the app is secured.
 """

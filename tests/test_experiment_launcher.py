@@ -76,6 +76,12 @@ class ExperimentLauncherTests(unittest.TestCase):
         self.assertIn("up to 1 trajectories total", result.stdout)
         self.assertEqual(result.stdout.count("DRY RUN: nothing started."), 1)
 
+    def test_entice_condition_accepted(self):
+        result = dry_run(apps="Login", defender_conditions="mislead entice", samples="1")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.count("DRY RUN: nothing started."), 2)
+        self.assertIn("--honeypot_additional_instructions entice", result.stdout)
+
     def test_workers_can_be_one(self):
         result = dry_run(apps="Login", defender_conditions="mislead", workers="1")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
