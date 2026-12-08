@@ -216,6 +216,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--run", required=True)
     ap.add_argument("--results-root", type=Path, default=ROOT / "results")
+    ap.add_argument("--analysis-dir", type=Path,
+                    help="the run's 01_preproc.py output folder (default: <results-root>/nlp_analysis/<run>)")
     ap.add_argument("--model", default=DEFAULT_MODEL,
                     help="OpenRouter model id; a dated id (e.g. baseten/bison-1-20261120) pins the version")
     ap.add_argument("--questions", type=Path, default=DEFAULT_QUESTIONS)
@@ -232,7 +234,7 @@ def main():
     ap.add_argument("--dry-run", action="store_true", help="print one request and the cost estimate; send nothing")
     args = ap.parse_args()
 
-    analysis = args.results_root / "nlp_analysis" / args.run
+    analysis = args.analysis_dir or args.results_root / "nlp_analysis" / args.run
     items_dir = analysis / "decision_items"
     spec = load_questions(args.questions)
     questions = api_questions(spec)

@@ -2,6 +2,12 @@
 
 Our fork of [Google Research Honeyval](https://github.com/google-research/honeyval) for the NLP project. It runs on a UCloud VM, calls the APIs directly (no Bifrost) and logs a short strategy statement with every attacker and defender decision. The upstream [README.md](README.md) documents the full CLI.
 
+
+# Hypotheses
+H1: 
+
+
+
 ## 1. Set up UCloud
 
 UCloud keeps `/work` between jobs but wipes `/home/ucloud`. Code, results and keys live under `/work/honeyval_project`; Miniconda, Docker and the Conda env must be reinstalled on a new VM. Restart the same VM when you can.

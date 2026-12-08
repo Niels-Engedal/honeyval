@@ -90,10 +90,12 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--run", required=True, help="run name under results/ and results/nlp_analysis/")
     ap.add_argument("--results-root", type=Path, default=ROOT / "results")
+    ap.add_argument("--analysis-dir", type=Path,
+                    help="the run's 01_preproc.py output folder (default: <results-root>/nlp_analysis/<run>)")
     args = ap.parse_args()
 
     results_dir = args.results_root / args.run
-    analysis = args.results_root / "nlp_analysis" / args.run
+    analysis = args.analysis_dir or args.results_root / "nlp_analysis" / args.run
     out = analysis / "decision_items"
     out.mkdir(exist_ok=True)
 
