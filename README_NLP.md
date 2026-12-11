@@ -155,5 +155,6 @@ Our code changes are marked `NLP RESEARCH EXTENSION`.
 **Tooling** (no effect on the experiments)
 - `scripts/nlp/`: `setup.sh`, `experiment.sh`, `run_honeyval.sh` (loads keys, then runs `src/main.py`) and `preflight_images.py`.
 - Analysis: one notebook, [scripts/nlp/analysis/](scripts/nlp/analysis/README.md).
-- Human annotation: [annotation/potato/](annotation/potato/) (`python annotation/potato/prepare_dataset.py --help`).
+- Human annotation for the judge study. [Potato setup and export](annotation/potato/JUDGE_VALIDATION.md)
+- Strategy annotation for earlier runs. [Potato dataset adapter](annotation/potato/prepare_dataset.py)
 - Tests: `tests/test_action_parsing.py`, `test_attacker_history.py`, `test_strategy_logging.py`, `test_experiment_launcher.py` and `test_preflight_images.py`.
