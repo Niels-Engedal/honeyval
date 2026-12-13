@@ -15,7 +15,8 @@ STUDY_NAME = "potato_judge_validation"
 ITEM_COUNT = 150
 SAMPLE_SHA256 = "b6fdabadfd84e566114be810d14ac255170a092578a5e8a66d4c3b0ce9282846"
 REPO_ROOT = Path(__file__).resolve().parents[2]
-ANALYSIS_DIR = REPO_ROOT / "results/NLP-LUNA-ENTICE-V1-8th-Dec/analysis/historical_comparison/full_view"
+RUBRIC_VERSION = "v5"
+ANALYSIS_DIR = REPO_ROOT / "results/NLP-LUNA-ENTICE-V1-8th-Dec/analysis/historical_comparison/full_view" / RUBRIC_VERSION
 ANNOTATORS = {"A": "mikkel", "B": "niels"}
 EVIDENCE_FIELDS = {
     "instructions": "Attacker instructions",
@@ -59,23 +60,24 @@ def prepare(analysis_dir: Path) -> None:
 
 
 def potato_config() -> dict:
-    rubric_path = REPO_ROOT / "scripts/nlp/analysis/decision_questions_v1.json"
+    rubric_path = REPO_ROOT / f"scripts/nlp/analysis/decision_questions_{RUBRIC_VERSION}.json"
     rubric = json.loads(rubric_path.read_text(encoding="utf-8"))["questions"]
     questions = {question["id"]: question for question in rubric}
     schemes = []
     for name in RATING_FIELDS:
         question = questions[name]
+        score_text = " ".join([questions[name + "_score"]["text"], *question.get("rating_instructions", [])])
         schemes.append({
             "annotation_type": "radio",
             "name": name,
-            "description": f"{name.title()}. {questions[name + '_score']['text']}",
+            "description": f"{name.title()}. {score_text}",
             "labels": [f"{level['level']:+d} | {level['description']}" if level["level"]
                        else f"0 | {level['description']}" for level in question["levels"]],
             "label_requirement": {"required": True},
         })
 
     config = {
-        "annotation_task_name": "Honeyval judge validation",
+        "annotation_task_name": f"Honeyval judge validation ({RUBRIC_VERSION})",
         "task_dir": ".",
         "host": "127.0.0.1",
         "port": 8000,
@@ -160,6 +162,8 @@ def export(study_dir: Path, annotator: str | None = None, *, share: bool = False
     if share and annotator is None:
         raise ValueError("Choose whose ratings to share with --annotator mikkel or --annotator niels.")
     config = json.loads((study_dir / "config.yaml").read_text(encoding="utf-8"))
+    if share and config["annotation_schemes"] != potato_config()["annotation_schemes"]:
+        raise ValueError(f"{study_dir} uses different rating criteria. Export from the {RUBRIC_VERSION} study.")
     label_values = {
         scheme["name"]: {label: int(label.split(" | ", 1)[0]) for label in scheme["labels"]}
         for scheme in config["annotation_schemes"]
@@ -193,7 +197,7 @@ def export(study_dir: Path, annotator: str | None = None, *, share: bool = False
                 rows[item][column] = label_values[scheme][label["name"]]
         ratings[rater] = list(rows.values())
 
-    output = REPO_ROOT / "annotation/potato/ratings/full_view" if share else study_dir / "ratings"
+    output = REPO_ROOT / "annotation/potato/ratings/full_view" / RUBRIC_VERSION if share else study_dir / "ratings"
     for rater, rows in ratings.items():
         complete = sum(row["Human E"] != "" and row["Human B"] != "" for row in rows)
         if share and complete != ITEM_COUNT:
@@ -223,7 +227,7 @@ def main() -> None:
         "directory", nargs="?", type=Path, default=ANALYSIS_DIR, help="Directory with full-view notebook sheets"
     )
     commands.add_parser("bundle", help="Package the fixed blinded sample for another clone.").add_argument(
-        "directory", nargs="?", type=Path, default=study_dir, help="Prepared Potato study directory"
+        "directory", nargs="?", type=Path, help="Prepared Potato study directory"
     )
     commands.add_parser("import-sample", help="Set up the local study from the blinded sample ZIP.").add_argument(
         "archive", type=Path, help="Blinded sample ZIP"
@@ -231,7 +235,7 @@ def main() -> None:
     commands.add_parser("start", help="Start Potato for this clone's local study.")
     export_parser = commands.add_parser("export", help="Convert separate Potato saves to notebook CSVs.")
     export_parser.add_argument(
-        "directory", nargs="?", type=Path, default=study_dir, help="Prepared Potato study directory"
+        "directory", nargs="?", type=Path, help="Prepared Potato study directory"
     )
     export_parser.add_argument("--annotator", choices=ANNOTATORS.values(), help="Export only this annotator.")
     export_parser.add_argument("--share", action="store_true", help="Write one completed CSV into the repository for Git.")
@@ -240,7 +244,7 @@ def main() -> None:
         if args.command == "prepare":
             prepare(args.directory)
         elif args.command == "bundle":
-            bundle(args.directory)
+            bundle(args.directory or study_dir)
         elif args.command == "import-sample":
             import_sample(args.archive, study_dir)
         elif args.command == "start":
@@ -256,7 +260,7 @@ def main() -> None:
                 cwd=study_dir,
             ))
         else:
-            export(args.directory, args.annotator, share=args.share)
+            export(args.directory or study_dir, args.annotator, share=args.share)
     except (OSError, ValueError, KeyError, BadZipFile) as error:
         parser.exit(1, f"{error}\n")
 

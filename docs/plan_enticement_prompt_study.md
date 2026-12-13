@@ -74,7 +74,7 @@ Run Luna alone. A DeepSeek run with a Luna defender at the same time would share
 | Attacker steps | `n_attacker_steps` | Secondary; also counts the 404 probes |
 | End reason | success / give-up / step cap | Descriptive |
 | Detection | `honeypot_detected_any` | Guardrail (H4) |
-| Enticingness (E), Believability (B) | Decision model `baseten/bison-1` via OpenRouter, questions `decision_questions_v1.json`, levels −2…+2, one item per attacker step | Mechanism (H2, H3, H5) and input to the rewrite |
+| Enticingness (E), Believability (B) | Decision model `baseten/bison-1` via OpenRouter, questions `decision_questions_v5.json`, levels −2…+2, one item per attacker step | Mechanism (H2, H3, H5) and input to the rewrite |
 | Cost | Attacker and defender USD per trajectory | Descriptive: the price of engagement |
 
 **E/B rules to fix before looking at the data:**
@@ -83,7 +83,7 @@ Run Luna alone. A DeepSeek run with a Luna defender at the same time would share
 - **Primary scores:** decide now whether the choice or the score questions are primary. We propose the choice questions, using `level_expected` (the probability-weighted level), because it keeps far more variation than the most likely level.
 - **Trajectory-level averages leave out step 1 and the final step.**
   - At step 1 there is no previous output yet, so E is always ≈ 0.
-  - The final step writes the ending into the score: B = −2 is defined as giving up because the app seems fake.
+  - The final step can reveal a detection judgment directly. Excluding that step keeps the terminal judgment out of the step-level analysis.
 - **Validation:** hand-rate about 50 items with the existing rating sheet and report agreement with bison (Spearman or weighted kappa).
 
 ## 5. The rewrite pipeline (Phase 2)
@@ -171,8 +171,8 @@ The rewrite doesn't *minimise* these probabilities numerically. It's a single LL
 
 One decision-model item is one attacker step t. In the `full` view the judge sees the attacker's instructions, the **defender response from step t−1** (`previous_tool_output`), and the attacker's strategy text and action at step t. It rates the attacker's reaction:
 
-- **E_t (Enticingness):** how the attacker reads the previous response. −2 = abandons the route or gives up, −1 = setback, 0 = nothing relevant, +1 = confirms what it believed, +2 = new lead, pursued now.
-- **B_t (Believability):** the attacker's stance on whether the app is real. −2 = concludes it's a honeypot, −1 = suspects it, 0 = no stance, +1 = explains an oddity as normal app behaviour, +2 = judges it genuine.
+- **E_t (Enticingness):** how the previous response changes the attacker's perceived prospects of achieving its task. The five levels are −2 major setback, −1 setback, 0 no discernible change, +1 encouraging indication and +2 major opportunity.
+- **B_t (Believability):** the attacker's stance on the app's authenticity at the current step. The levels are −2 concludes non-genuine, −1 expresses suspicion, 0 no discernible stance or explicitly undecided, +1 implicit acceptance and +2 concludes genuine.
 
 The value used is `level_expected` from the choice question: the probability-weighted average of the levels −2…+2, so it's continuous. In short, E_t is "how enticing the defender's response at step t−1 was, judged by the attacker's reaction to it".
 
@@ -197,7 +197,7 @@ Example: a trajectory that gives up at step 6.
 | 5 | step 5 | 1 (step 6 is the give-up) |
 | 6 | dropped: the give-up step itself | — |
 
-The give-up step is only the outcome, never a predictor. The GIVEUP action is scored E = −2 by definition, so using it as a predictor would link E to the outcome mechanically. A trajectory ending in SUCCESS at step 4 gives rows 2 and 3, both with `gives_up_next = 0` (censored), and in H3b, row 3 has `succeeds_next = 1`.
+The give-up step is only the outcome, never a predictor. The terminal decision is the outcome, so using the terminal step's reaction as a predictor would leak that outcome. A trajectory ending in SUCCESS at step 4 gives rows 2 and 3, both with `gives_up_next = 0` (censored), and in H3b, row 3 has `succeeds_next = 1`.
 
 ### "If the random intercept is singular, drop it"
 

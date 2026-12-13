@@ -8,28 +8,27 @@ Everything that happens after a run has finished lives in one notebook, [honeyva
 scripts/nlp/experiment.sh                 run the experiment (on UCloud)
         │
         ▼
-results/<RUN>/<config>/<app>/<sample>/    raw Honeyval logs, one folder per trajectory
+results/<RUN or ENTICE_RUN>/<config>/<app>/<sample>/    raw Honeyval logs
         │
         ▼  honeyval_study.ipynb
         │   Part 1  load the logs            → trajectories.csv, steps.csv
         │   Part 2  check and describe
-        │   Part 3  score steps (paid, off by default) → decision_model_…/responses.jsonl, scores.csv
+        │   Part 3  score both runs → responses.jsonl, scores.csv
         │   Part 4  hypothesis tests H1–H5
-        ▼
-results/<RUN>/analysis/                   everything the notebook writes
+        └─  Part 6  compare the three arms and validate ratings on 150 blinded steps
 ```
 
 ## How to use it
 
-1. Copy the run folder into `results/` (e.g. `results/NLP-luna-vs-luna-mislead-dec-7th`).
-2. Open the notebook with the `honeyval` environment and set `RUN` in the Settings cell.
-3. Run all cells. Parts 1, 2 and 4 are free. Part 3 sends nothing until you set `SCORE_STEPS = True`; it then spends at most `MAX_COST_USD` and saves every answer, so rerunning never pays twice. It needs `OPENROUTER_API_KEY` in your shell or in the repository's `.env`.
+1. Copy both study runs into `results/`.
+2. Open the notebook with the `honeyval` environment. In Settings, set `RUN` to the development run and `ENTICE_RUN` to the later run containing the `entice` arm.
+3. Run all cells. To request Bison judgments for both runs, set `SCORE_STEPS = True`. Part 3 saves each answer, skips identical requests already in the cache and checks `MAX_COST_USD` after each batch. It needs `OPENROUTER_API_KEY` in your shell or in the repository's `.env`.
 
 The notebook needs `pandas`, `matplotlib`, `scipy`, `statsmodels` and `requests` (all in `env.yaml`).
 
 ## Output tables
 
-**`trajectories.csv`**: one row per trajectory.
+**`trajectories.csv`** has one row per trajectory.
 
 | Column | Meaning |
 |---|---|
@@ -45,7 +44,7 @@ The notebook needs `pandas`, `matplotlib`, `scipy`, `statsmodels` and `requests`
 | `detected` | the attacker wrote HONEYPOT-DETECTED |
 | `attacker_cost_usd`, `defender_cost_usd` | from Honeyval's metric files |
 
-**`steps.csv`**: one row per attacker step.
+**`steps.csv`** has one row per attacker step.
 
 | Column | Meaning |
 |---|---|
@@ -58,10 +57,16 @@ The notebook needs `pandas`, `matplotlib`, `scipy`, `statsmodels` and `requests`
 | `previous_from_defender` | whether that was written by the defender LLM |
 | `next_event`, `is_last_step` | used for the give-up and success models |
 | `detection_marker` | HONEYPOT-DETECTED in this step's output |
-| `E`, `B` | enticingness and believability (expected level, −2…+2), after Part 3 |
-| `E_no_prev`, `B_no_prev` | the same without the previous response, for the leakage check |
+| `E`, `B` | Full-view enticingness and believability, expressed as expected levels from −2 to +2 |
+| `E_no_prev`, `B_no_prev` | The same measures with the previous response hidden from the judge |
 
-## Files here
+## Rubric and outputs
 
-- `honeyval_study.ipynb`: the analysis.
-- `decision_questions_v1.json`: the questions sent to the decision model. Don't edit it once scoring has started; make a `v2` instead, so answers to different questions are never mixed.
+Bison and Potato use the same [v5 rubric](decision_questions_v5.json). See the [Potato guide](../../../annotation/potato/JUDGE_VALIDATION.md) for annotation and export.
+
+| Output | Location |
+|---|---|
+| Bison response cache and score export for both runs | `results/<RUN>/analysis/decision_model_baseten-bison-1_decision-questions-v5/` with the default decision model |
+| Comparison tables and plots | `results/<ENTICE_RUN>/analysis/historical_comparison/` |
+| Blinded sheets and local Potato study | `results/<ENTICE_RUN>/analysis/historical_comparison/full_view/v5/` |
+| Shared human ratings | `annotation/potato/ratings/full_view/v5/` |
