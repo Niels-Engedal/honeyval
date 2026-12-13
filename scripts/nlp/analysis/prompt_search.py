@@ -79,6 +79,8 @@ DESIGN = {"beam": 2, "candidates": 8, "stages": [8, 16, 30]}
 FINAL_SAMPLES = 100       # trajectories per arm in the final comparison
 MAX_EXAMPLES = 40         # learning examples shown to the optimiser, spread evenly over the conditions
 MAX_GIVEUP_MESSAGES = 12
+SCORING_RETRIES = 3           # passes that resend decision-model requests that failed
+MAX_UNSCORED_SHARE = 0.01     # steps the optimiser can see that may stay without E/B; they are left out
 SEED = 20261214
 
 OPTIMISER_MODEL = "openai/gpt-6.2-sol-20261117"   # the model that wrote entice
@@ -330,14 +332,19 @@ def load_scored_run(run_dir, arms=None, views=SEARCH_VIEWS, budget_usd=0.0):
     cache = data.score_dir(run_dir, questions) / "responses.jsonl"
     items = data.scorable_steps(steps, trajectories, run_dir)
     jobs = data.build_jobs(items, views, api_questions, cache)
-    if jobs and budget_usd > 0:
+    for attempt in range(1 + SCORING_RETRIES):   # the first pass, then retries of the requests that failed
+        if not jobs or budget_usd <= 0:
+            break
         estimate = len(jobs) * GUARD_JUDGMENT_USD
         if estimate > budget_usd:
             print(f"Scoring {len(jobs)} steps costs about ${estimate:.2f}, more than the ${budget_usd:.2f} left.")
-        else:
+            break
+        if attempt == 0:
             print(f"Scoring {len(jobs)} steps of {run_dir.name} (about ${estimate:.2f})")
-            data.send_score_jobs(jobs, cache, budget_usd)
-            jobs = data.build_jobs(items, views, api_questions, cache)
+        else:
+            print(f"Retrying {len(jobs)} failed requests ({attempt} of {SCORING_RETRIES})")
+        budget_usd -= data.send_score_jobs(jobs, cache, budget_usd)
+        jobs = data.build_jobs(items, views, api_questions, cache)
     scores = data.scores_from_cache(items, views, api_questions, by_id, cache)
     return trajectories, data.add_score_columns(steps, scores), len(jobs)
 
@@ -358,6 +365,12 @@ def middle_steps(steps):
     return steps[(steps["step"] > 1) & ~steps["is_last_step"] & steps["strategy"].fillna("").str.strip().ne("")]
 
 
+def unscored_share(steps):
+    """Share of the steps the optimiser can see (middle steps) that have no E/B."""
+    middle = middle_steps(steps)
+    return middle[["E", "B"]].isna().any(axis=1).mean() if len(middle) else 0.0
+
+
 def learning_runs(track, rnd):
     """Round 1 learns from the development run and entice; a later round from the round before it."""
     if rnd == 1:
@@ -370,9 +383,13 @@ def load_learning_data(track, rnd):
     loaded = [load_scored_run(run_dir, arms) for run_dir, arms in learning_runs(track, rnd)]
     trajectories = pd.concat([t for t, _, _ in loaded], ignore_index=True)
     steps = pd.concat([s for _, s, _ in loaded], ignore_index=True)
-    if use_eb and middle_steps(steps)[["E", "B"]].isna().any().any():
-        raise ValueError("The learning data have steps without E/B. Score the round first (score --round "
+    share = unscored_share(steps) if use_eb else 0.0
+    if share > MAX_UNSCORED_SHARE:
+        raise ValueError(f"{share:.1%} of the learning data's steps have no E/B. Score the round first (score --round "
                          f"{rnd - 1}); the development and entice runs are scored in the notebook.")
+    if share:
+        print(f"{share:.1%} of the learning data's steps have no E/B (their requests kept failing); "
+              "they are left out of the examples.")
     return trajectories, steps
 
 
@@ -650,6 +667,8 @@ def learning_inputs(track, rnd):
     """What every optimiser call of a round reads: the learning data and the examples chosen from it."""
     trajectories, steps = load_learning_data(track, rnd)
     eligible = learning_examples(steps, trajectories)
+    if track == "eb":
+        eligible = eligible.dropna(subset=["E", "B"])   # the few steps whose scoring kept failing
     return trajectories, steps, eligible, select_examples(eligible, track == "eb")
 
 
@@ -882,7 +901,7 @@ def finished_counts(run_dir, samples):
     return counts
 
 
-def run_arms(experiment, arms, samples, dry_run, affordable=None):
+def run_arms(experiment, arms, samples, dry_run, affordable=None, label=""):
     """Bring each arm up to `samples` finished trajectories; True when all are there.
 
     Honeyval runs only the samples an arm is missing (an unfinished one is removed and run again), so
@@ -898,7 +917,7 @@ def run_arms(experiment, arms, samples, dry_run, affordable=None):
         if affordable and not affordable(f"running {arm}", missing * GUARD_TRAJECTORY_USD):
             return False
         command = launch_command(experiment, arm, samples)
-        print(f"\n{arm}: {missing} of {samples} trajectories to run\n$", " ".join(command))
+        print(f"\n{label}{arm}: {missing} of {samples} trajectories to run\n$", " ".join(command))
         # stdin from /dev/null: no per-run "Start experiment?" question. HONEYVAL_DRY_RUN=1 prints only.
         env = {**os.environ, **({"HONEYVAL_DRY_RUN": "1"} if dry_run else {})}
         subprocess.run(command, cwd=ROOT, env=env, stdin=subprocess.DEVNULL, check=True)
@@ -919,11 +938,12 @@ def run_round(track, rnd, design, dry_run=False, affordable=None):
         arms, n = progress["next"]
         stage = design["stages"].index(n) + 1
         if (arms, n) == tried:
-            print(f"\nStage {stage}: {arms} still miss trajectories after their run. Read their logs, then run "
+            print(f"\nRound {rnd}, stage {stage}: {arms} still miss trajectories after their run. Read their logs, then run "
                   "the same command again.")
             return False
-        print(f"\n--- Stage {stage} of {len(design['stages'])}: {len(arms)} arms up to {n} trajectories ---")
-        if not run_arms(round_run(track, rnd), arms, n, dry_run, affordable):
+        where = f"Round {rnd}, stage {stage} of {len(design['stages'])}"
+        print(f"\n--- {where} ({track}): {len(arms)} arms up to {n} trajectories ---")
+        if not run_arms(round_run(track, rnd), arms, n, dry_run, affordable, label=f"[{where}] "):
             if dry_run:
                 print("\n(dry run: later stages depend on the results of this one)")
             return False
@@ -969,7 +989,14 @@ def score_round(track, rnd, budget_usd):
     trajectories.to_csv(run_dir / "analysis" / "trajectories.csv", index=False)
     steps.to_csv(run_dir / "analysis" / "steps.csv", index=False)
     print(f"Round {rnd}: {len(trajectories)} trajectories loaded" + (f", {missing} judgments missing" if missing else ""))
-    return missing == 0
+    if not missing:
+        return True
+    share = unscored_share(steps)
+    if share > MAX_UNSCORED_SHARE:
+        return False
+    print(f"{share:.1%} of the steps the optimiser can see have no E/B after {SCORING_RETRIES} retries; "
+          "they are left out of its examples.")
+    return True
 
 
 def round_table(trajectories, steps, plan, design):

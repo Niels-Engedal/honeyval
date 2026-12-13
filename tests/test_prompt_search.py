@@ -253,6 +253,33 @@ class PromptSearchTests(unittest.TestCase):
             command = started.call_args.args[0]
             self.assertEqual(command[command.index("--n_samples") + 1], "16")   # Honeyval runs only the missing ones
 
+    def test_failed_scoring_requests_are_retried(self):
+        d = search.data
+        remaining = [["a", "b", "c"], ["c"], ["c"], []]   # jobs before each pass: c fails twice, then works
+        with mock.patch.object(d, "load_run", return_value=(pd.DataFrame(), pd.DataFrame(), [])), \
+             mock.patch.object(d, "add_step_context", side_effect=lambda steps: steps), \
+             mock.patch.object(d, "load_questions", return_value=({"version": "v"}, {}, {})), \
+             mock.patch.object(d, "score_dir", return_value=self.tmp), \
+             mock.patch.object(d, "scorable_steps", return_value=pd.DataFrame()), \
+             mock.patch.object(d, "build_jobs", side_effect=remaining), \
+             mock.patch.object(d, "send_score_jobs", return_value=0.001) as send, \
+             mock.patch.object(d, "scores_from_cache"), \
+             mock.patch.object(d, "add_score_columns", return_value=pd.DataFrame()):
+            _, _, missing = search.load_scored_run(self.tmp / "RUN", budget_usd=1.0)
+        self.assertEqual(missing, 0)
+        self.assertEqual([len(call.args[0]) for call in send.call_args_list], [3, 1, 1])
+        self.assertAlmostEqual(send.call_args_list[-1].args[2], 1.0 - 0.002)   # the budget shrinks with spending
+
+    def test_a_few_unscored_steps_are_tolerated(self):
+        steps = pd.DataFrame({"trajectory": "t", "arm": "a", "step": range(2, 202), "is_last_step": False,
+                              "strategy": "s", "E": 1.0, "B": 1.0})
+        self.assertEqual(search.unscored_share(steps), 0)
+        steps.loc[0, "E"] = None
+        self.assertEqual(search.unscored_share(steps), 0.005)
+        self.assertLessEqual(search.unscored_share(steps), search.MAX_UNSCORED_SHARE)
+        steps.loc[1:4, "B"] = None
+        self.assertGreater(search.unscored_share(steps), search.MAX_UNSCORED_SHARE)
+
     def test_final_compares_each_tracks_best_with_mislead(self):
         with mock.patch.object(search, "best_arm", side_effect=lambda track: f"{track}_r3_c1"), \
              mock.patch.object(search, "run_arms", return_value=False) as run:
