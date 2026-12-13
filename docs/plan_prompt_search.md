@@ -184,3 +184,34 @@ The only piece left out is GEPA's Pareto pool. It keeps candidates that are each
 2. Do we allow partial progress explicitly in the optimiser instructions?
 3. Do we run the no-E/B control search, and with it double the cost?
 4. Does the time until the deadline allow step 2, or do we stop after step 1 and write up?
+
+## 9. Pre-specified test: the replicate experiment (fixed 13 December 2026, before any replicate ran)
+
+**In plain words.** The two searches show what happens over three rounds, but there is one search per track, so a better `eb` winner could be luck. This experiment asks the core question many times over: when the optimiser refines `mislead` once, does it write better instructions if it sees E/B-ranked examples than if it sees random ones? Each "replicate" is one fresh optimiser call per track. The calls are identical apart from the examples, and each has its own seed. We run every candidate briefly and compare the calls.
+
+**Design.**
+- **Replicates:** 20 per track (40 optimiser calls). Each is a round-1 call: parent `mislead`, learning from the development run and the `entice` batch, the same instructions as the search, 4 candidates.
+- **Seeds:** replicate *r* uses seed `SEED + r` for the optimiser, for the random examples and for the give-up messages. The search's own round 1 used `SEED` and is not part of this test, because it asked for 8 candidates and ran in another run.
+- **The manipulation:** the `eb` call sees the E/B-ranked examples with their scores, the same ranked set each time. The `no_eb` call sees a fresh random draw of examples without scores.
+- **Runs:** every candidate runs 8 trajectories in one shared run, `NLP-LUNA-REPLICATES-RUN`. The tracks take turns (eb replicate 1, no_eb replicate 1, eb replicate 2, …), so time-of-day effects hit both tracks equally, and stopping early leaves the tracks balanced. `mislead` runs alongside as a reference: 2 more trajectories after every replicate, 40 in all.
+- **Cost and time:** 1,280 candidate trajectories, 40 reference trajectories and 40 optimiser calls. That is about $6.50 at `mislead`'s length (about $10 at twice that) and about 11 hours on the VM. The trajectories aren't scored by Bison.
+
+**Primary analysis.**
+- **Outcome:** undetected interaction length (detection = 0) of each candidate's first 8 trajectories.
+- **Unit:** the optimiser call, because candidates from one call share a diagnosis. Each call's score is the mean over its candidates' trajectories.
+- **Test:** the difference in mean call score, `eb` minus `no_eb`, with a two-sided permutation test (10,000 permutations of the track labels).
+- **Inclusion:** a replicate counts only if both tracks' calls completed all their trajectories.
+- **Decision:** E/B-guided edits are better if the difference is positive with p < 0.05.
+
+**Secondary and descriptive.**
+- A linear mixed model on the trajectories: undetected length on track, with the call and the candidate as random effects.
+- How trajectories ended in each track (give-up, success, detection, step cap).
+- The share of candidates whose mean beats the `mislead` reference.
+
+**Power.** With 20 calls against 20, and calls differing by about 0.3 requests in the average quality of what they write, the test detects a difference of about 0.2–0.3 requests (7–10% of `mislead`'s length). With 10 against 10, about 0.3–0.45.
+
+**What it can and can't claim.**
+- **Can:** whether one E/B-guided refinement step beats one guided by random examples, for this app and attacker.
+- **Can't:** whether the advantage compounds over rounds (the searches show one example of that per track), or whether it holds for other apps and attackers.
+
+**Where it lives.** `prompt_search.py replicate` runs it, and `replicate-status` shows how far it is. The records go to `results/NLP-LUNA-REPLICATES/<track>/rep_<r>/` and the runs to `results/NLP-LUNA-REPLICATES-RUN/`. Part 7.4 of the notebook computes everything above.

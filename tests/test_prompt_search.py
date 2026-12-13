@@ -280,6 +280,34 @@ class PromptSearchTests(unittest.TestCase):
         steps.loc[1:4, "B"] = None
         self.assertGreater(search.unscored_share(steps), search.MAX_UNSCORED_SHARE)
 
+    def test_replicates_take_turns_and_each_has_its_own_seed(self):
+        self.assertEqual([search.replicate_seed(r) for r in (1, 2)], [search.SEED + 1, search.SEED + 2])
+        self.assertEqual(search.replicate_label("no_eb", 3, 2), "no_eb_rep3_c2")
+        written = []
+        def fake_reflect(track, r, k, pools):
+            folder = search.replicate_dir(track, r)
+            folder.mkdir(parents=True)
+            labels = [search.replicate_label(track, r, i) for i in range(1, k + 1)]
+            (folder / "replicate.json").write_text(json.dumps({"candidates": labels}))
+            written.append((r, track))
+        with mock.patch.object(search, "ROOT", self.tmp), mock.patch.object(search, "reflect_replicate", fake_reflect), \
+             mock.patch.object(search, "spending", return_value={"runs": 0.0, "scoring": 0.0, "optimiser": 0.0}), \
+             mock.patch.object(search, "run_arms", return_value=True) as run:
+            self.assertTrue(search.replicate(2, 4, 8, max_cost=5))
+            self.assertEqual(written, [(1, "eb"), (1, "no_eb"), (2, "eb"), (2, "no_eb")])
+            self.assertEqual(run.call_args_list[2].args[1:3], (["mislead"], 2))   # the reference grows: 2, then 4
+            self.assertEqual(run.call_args_list[5].args[1:3], (["mislead"], 4))
+            with self.assertRaises(ValueError):
+                search.replicate(3, 8, 8, max_cost=5)   # a different design is refused
+
+    def test_control_examples_change_with_the_seed_and_eb_examples_do_not(self):
+        rows = [{"trajectory": f"{arm}/{i}", "arm": arm, "E": i / 10, "B": 1 - i / 100}
+                for arm in ("mislead", "c1") for i in range(60)]
+        eligible = pd.DataFrame(rows)
+        pick = lambda use_eb, seed: set(search.select_examples(eligible, use_eb, seed).index)
+        self.assertEqual(pick(True, 1), pick(True, 2))
+        self.assertNotEqual(pick(False, 1), pick(False, 2))
+
     def test_final_compares_each_tracks_best_with_mislead(self):
         with mock.patch.object(search, "best_arm", side_effect=lambda track: f"{track}_r3_c1"), \
              mock.patch.object(search, "run_arms", return_value=False) as run:

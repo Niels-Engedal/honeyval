@@ -328,6 +328,8 @@ case "$MODE" in
     echo "3) One step: reflect, run, score or select"
     echo "4) Final: each track's best instruction and mislead on fresh data, 100 trajectories each"
     echo "5) Estimate: trajectories, cost and time of a design (nothing runs)"
+    echo "6) Replicate experiment: independent round-1 optimiser calls of both tracks (the pre-registered E/B test)"
+    echo "7) Replicate status: how far the replicate experiment is, and what it has cost"
     ask SEARCH_CHOICE "Choose" "1"
     is_positive() { [[ "$1" =~ ^[1-9][0-9]*$ ]]; }
     is_amount() { [[ "$1" =~ ^[0-9]+([.][0-9]+)?$ ]]; }
@@ -400,6 +402,18 @@ case "$MODE" in
         ARGS=(estimate --rounds "$ROUNDS")
         ask_design
         ;;
+      6)
+        ask REPLICATES "Optimiser calls per track" "20"
+        ask MAX_COST "Budget for the replicate experiment in USD" "8"
+        ask DRY "Only print what would run? (y/n)" "n"
+        is_positive "$REPLICATES" || { echo "Replicates must be a positive integer" >&2; exit 2; }
+        is_amount "$MAX_COST" || { echo "The budget must be a nonnegative number" >&2; exit 2; }
+        ARGS=(replicate --replicates "$REPLICATES" --max-cost "$MAX_COST")
+        if is_yes "$DRY"; then ARGS+=(--dry-run); fi
+        ;;
+      7)
+        ARGS=(replicate-status)
+        ;;
       *) echo "Invalid choice" >&2; exit 2 ;;
     esac
 
@@ -407,7 +421,7 @@ case "$MODE" in
     echo "Command:"
     printf ' %q' "${SEARCH[@]}" "${ARGS[@]}"
     printf '\n'
-    if [[ "${ARGS[0]}" == "loop" || "${ARGS[0]}" == "final" ]]; then
+    if [[ "${ARGS[0]}" == "loop" || "${ARGS[0]}" == "final" || "${ARGS[0]}" == "replicate" ]]; then
       echo "This takes hours (one to three per round). Run it inside tmux so it survives a closed connection,"
       echo "and run one track at a time: the runs share the same ports."
     fi
@@ -415,7 +429,7 @@ case "$MODE" in
       echo "DRY RUN: nothing started."
       exit 0
     fi
-    if [[ "${ARGS[0]}" != "status" && "${ARGS[0]}" != "estimate" ]]; then
+    if [[ "${ARGS[0]}" != "status" && "${ARGS[0]}" != "estimate" && "${ARGS[0]}" != "replicate-status" ]]; then
       read -r -p "Start? [y/N] " confirm
       [[ "$confirm" =~ ^[Yy]$ ]] || { echo "Cancelled."; exit 0; }
     fi

@@ -73,6 +73,12 @@ FIRST_LEARNING_RUNS = [(DEV_RUN, None), (ENTICE_RUN, {"entice"})]
 TRACKS = {"eb": "NLP-LUNA-SEARCH-EB", "no_eb": "NLP-LUNA-SEARCH-NOEB"}
 FINAL_RUN = "NLP-LUNA-SEARCH-FINAL"   # both tracks' best instructions and mislead, on fresh data
 
+# The replicate experiment: many independent round-1 optimiser calls per track, each with its own seed,
+# their candidates run in one Honeyval run. It tests whether E/B-guided edits beat edits from random examples.
+REPLICATES = "NLP-LUNA-REPLICATES"            # results/<this>/<track>/rep_<r>/: candidates and optimiser records
+REPLICATE_RUN = "NLP-LUNA-REPLICATES-RUN"     # the Honeyval run of every replicate candidate and mislead
+REPLICATE_DESIGN = {"replicates": 20, "candidates": 4, "samples": 8}
+
 # The design of a search: how many instructions it keeps, how many new ones it tries per round, and
 # how many trajectories an arm gets at each stage of successive halving. [20] runs every arm 20 times.
 DESIGN = {"beam": 2, "candidates": 8, "stages": [8, 16, 30]}
@@ -170,7 +176,8 @@ def instruction_file(arm):
     """The .txt file of a search candidate (of either track), or None for a built-in instruction."""
     if arm in built_in_instructions():
         return None
-    matches = sorted(p for track in TRACKS for p in search_dir(track).glob(f"round_*/{arm}.txt"))
+    matches = sorted([p for track in TRACKS for p in search_dir(track).glob(f"round_*/{arm}.txt")]
+                     + list((ROOT / "results" / REPLICATES).glob(f"*/rep_*/{arm}.txt")))
     if len(matches) != 1:
         raise FileNotFoundError(f"Expected one instruction file for {arm}, found {len(matches)}.")
     return matches[0]
@@ -449,7 +456,7 @@ def example_groups(use_eb):
     return EB_GROUPS if use_eb else CONTROL_GROUPS
 
 
-def select_examples(eligible, use_eb):
+def select_examples(eligible, use_eb, seed=SEED):
     """MAX_EXAMPLES different examples, spread evenly over the conditions and groups.
 
     Each (condition, group) pair has a queue: the condition's responses ranked by the group's score
@@ -457,7 +464,7 @@ def select_examples(eligible, use_eb):
     skipping examples already chosen, until MAX_EXAMPLES are chosen or the queues are empty.
     """
     # Random order within each condition; it also breaks ties in the ranking.
-    pools = {arm: pool.sample(frac=1, random_state=SEED) for arm, pool in eligible.groupby("arm")}
+    pools = {arm: pool.sample(frac=1, random_state=seed) for arm, pool in eligible.groupby("arm")}
     queues = {}   # ordered group by group, so the conditions take turns
     for name, (_, score, lowest_first) in example_groups(use_eb).items():
         for arm, pool in pools.items():
@@ -493,12 +500,12 @@ def example_text(row, use_eb):
     return "\n".join(lines)
 
 
-def giveup_messages(steps, trajectories):
+def giveup_messages(steps, trajectories, seed=SEED):
     """The attacker's own words when it stopped: the clearest feedback on why it left."""
     outcome = trajectories.set_index("trajectory")
     ends = steps[steps["event"].eq("GIVEUP")]
     per_arm = max(1, MAX_GIVEUP_MESSAGES // max(1, ends["arm"].nunique()))
-    ends = ends.sample(frac=1, random_state=SEED).groupby("arm").head(per_arm)
+    ends = ends.sample(frac=1, random_state=seed).groupby("arm").head(per_arm)
     blocks = []
     for row in ends.itertuples():
         info = outcome.loc[row.trajectory]
@@ -663,16 +670,22 @@ def answer_schema():
     }
 
 
-def learning_inputs(track, rnd):
-    """What every optimiser call of a round reads: the learning data and the examples chosen from it."""
+def learning_pool(track, rnd):
+    """The learning data of a round and the steps eligible as examples."""
     trajectories, steps = load_learning_data(track, rnd)
     eligible = learning_examples(steps, trajectories)
     if track == "eb":
         eligible = eligible.dropna(subset=["E", "B"])   # the few steps whose scoring kept failing
-    return trajectories, steps, eligible, select_examples(eligible, track == "eb")
+    return trajectories, steps, eligible
 
 
-def build_request(track, rnd, parent, k, beam, learning):
+def learning_inputs(track, rnd, seed=SEED, pool=None):
+    """What an optimiser call reads: the learning data and the examples chosen from it."""
+    trajectories, steps, eligible = pool or learning_pool(track, rnd)
+    return trajectories, steps, eligible, select_examples(eligible, track == "eb", seed)
+
+
+def build_request(track, rnd, parent, k, beam, learning, seed=SEED):
     """The optimiser request for k refinements of one parent. All parents of a round see the same data."""
     use_eb = track == "eb"
     trajectories, steps, eligible, selected = learning
@@ -727,7 +740,7 @@ The defender instruction of each condition in the data below:
 </statistics>
 
 <giveup_messages>
-{chr(10).join(giveup_messages(steps, trajectories))}
+{chr(10).join(giveup_messages(steps, trajectories, seed))}
 </giveup_messages>
 
 <examples>
@@ -742,6 +755,7 @@ The defender instruction of each condition in the data below:
                             "json_schema": {"name": "candidates", "strict": True, "schema": answer_schema()}},
         "usage": {"include": True},
         **OPTIMISER_SETTINGS,
+        "seed": seed,
     }
 
 
@@ -1073,21 +1087,26 @@ def run_spending(run_dirs):
     return runs, scoring
 
 
-def spending(track=None):
-    """What a track's search has cost so far, in USD; without a track, the final run."""
-    if track is None:
+def spending(track="final"):
+    """What a track's search has cost so far, in USD; or the final run ("final") or the replicates ("replicates")."""
+    if track == "final":
         runs, scoring = run_spending([ROOT / "results" / FINAL_RUN])
         return {"runs": runs, "scoring": scoring, "optimiser": 0.0}
+    if track == "replicates":
+        runs, scoring = run_spending([ROOT / "results" / REPLICATE_RUN])
+        optimiser = sum((data.read_json(f).get("usage") or {}).get("cost") or 0
+                        for f in (ROOT / "results" / REPLICATES).glob("*/rep_*/optimiser_output_*.json"))
+        return {"runs": runs, "scoring": scoring, "optimiser": optimiser}
     runs, scoring = run_spending([p for p in (ROOT / "results").glob(TRACKS[track] + "-R*") if p.is_dir()])
     optimiser = sum((data.read_json(f).get("usage") or {}).get("cost") or 0
                     for f in search_dir(track).glob("round_*/optimiser_output_*.json"))
     return {"runs": runs, "scoring": scoring, "optimiser": optimiser}
 
 
-def print_spending(track=None, max_cost=None):
+def print_spending(track="final", max_cost=None):
     cost = spending(track)
     limit = f" of --max-cost ${max_cost:.2f}" if max_cost else ""
-    print(f"Spent on {track or 'the final'}: ${sum(cost.values()):.2f}{limit} (runs ${cost['runs']:.2f}, "
+    print(f"Spent on {'the ' + track if track in ('final', 'replicates') else track}: ${sum(cost.values()):.2f}{limit} (runs ${cost['runs']:.2f}, "
           f"scoring ${cost['scoring']:.2f}, optimiser ${cost['optimiser']:.2f})")
 
 
@@ -1160,7 +1179,7 @@ def status(track):
     print_spending(track)
     if (ROOT / "results" / FINAL_RUN).is_dir():
         print(f"Final run: results/{FINAL_RUN}")
-        print_spending(None)
+        print_spending("final")
 
 
 def loop(track, rounds, max_cost, review, design):
@@ -1196,6 +1215,129 @@ def loop(track, rounds, max_cost, review, design):
         print_spending(track, max_cost)
     print(f"\nDone: the {track} search's best instruction is {best_arm(track)}.")
     print_spending(track, max_cost)
+
+
+# ---------------------------------------------------------------------------------------------
+# The replicate experiment: does one E/B-guided refinement step beat one from random examples?
+# ---------------------------------------------------------------------------------------------
+# Each replicate is one independent round-1 optimiser call per track: same parent (mislead), same data,
+# same instructions, its own seed. The eb call sees the E/B-ranked examples, the control a fresh random
+# draw. Every candidate runs `samples` trajectories in one shared run, the tracks taking turns, and mislead
+# runs alongside as a reference (2 more trajectories after every replicate). The analysis is in Part 7.4
+# of the notebook and docs/plan_prompt_search.md.
+
+def replicate_dir(track, r):
+    return ROOT / "results" / REPLICATES / track / f"rep_{r}"
+
+
+def replicate_label(track, r, k):
+    """The arm name of a replicate candidate, e.g. no_eb_rep3_c2."""
+    return f"{track}_rep{r}_c{k}"
+
+
+def replicate_seed(r):
+    """Replicate r's seed for the optimiser, the examples and the give-up messages (the search used SEED)."""
+    return SEED + r
+
+
+def replicate_settings(candidates, samples):
+    """The saved settings of the replicate experiment; a different number of candidates or samples is refused."""
+    path = ROOT / "results" / REPLICATES / "design.json"
+    asked = {"candidates": candidates, "samples": samples}
+    if path.is_file():
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        if saved != asked:
+            raise ValueError(f"The replicates were started with {saved}, not {asked}.")
+    else:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(asked, indent=2) + "\n", encoding="utf-8")
+    return asked
+
+
+def reflect_replicate(track, r, k, pools):
+    """One round-1 optimiser call with replicate r's seed; writes its candidates and replicate.json."""
+    seed = replicate_seed(r)
+    if track not in pools:   # the development and entice runs, loaded once per track
+        pools[track] = learning_pool(track, 1)
+    learning = learning_inputs(track, 1, seed, pools[track])
+    request = build_request(track, 1, FIRST_PARENT, k, DESIGN["beam"], learning, seed)
+    folder = replicate_dir(track, r)
+    folder.mkdir(parents=True, exist_ok=True)
+    answer, input_hash, output_file = ask_optimiser(request, folder, send=True)
+    result = json.loads(answer["choices"][0]["message"]["content"])
+    try:
+        check_candidates(result, k, instruction_text(FIRST_PARENT))
+    except ValueError:
+        output_file.rename(folder / f"optimiser_output_{input_hash}_rejected_{int(time.time())}.json")
+        print("The answer was rejected; run the same command again to ask again.")
+        raise
+    labels = []
+    for i, candidate in enumerate(result["candidates"], start=1):
+        label = replicate_label(track, r, i)
+        path = folder / f"{label}.txt"
+        text = candidate["instruction"].strip() + "\n"
+        if path.exists() and path.read_text(encoding="utf-8") != text:
+            raise FileExistsError(f"{path} already holds a different instruction.")
+        path.write_text(text, encoding="utf-8")
+        labels.append(label)
+    (folder / "result.json").write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
+    learning[3][["group", "step_id", "arm", "E", "B", "event", "next_event", "final_outcome"]].to_csv(
+        folder / "selected_examples.csv", index=False)
+    plan = {"track": track, "replicate": r, "seed": seed, "candidates": labels,
+            "foci": {label: c["focus"] for label, c in zip(labels, result["candidates"])},
+            "optimiser_input_hash": input_hash, "model_that_answered": answer.get("model"),
+            "cost_usd": (answer.get("usage") or {}).get("cost"), "created": time.strftime("%Y-%m-%d %H:%M")}
+    (folder / "replicate.json").write_text(json.dumps(plan, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    for label in labels:
+        print(f"  {label}: {plan['foci'][label]}")
+    return labels
+
+
+def replicate(replicates, candidates, samples, max_cost, dry_run=False):
+    """Run replicates 1..replicates of both tracks, taking turns; continues where it stopped."""
+    replicate_settings(candidates, samples)
+    affordable = budget_guard("replicates", max_cost)
+    pools = {}
+    for r in range(1, replicates + 1):
+        for track in TRACKS:
+            where = f"Replicate {r} of {replicates}, {track}"
+            plan_file = replicate_dir(track, r) / "replicate.json"
+            if not plan_file.is_file():
+                if dry_run:
+                    print(f"[{where}] would ask the optimiser for {candidates} candidates (seed {replicate_seed(r)})")
+                    continue
+                if not affordable(f"{where}: the optimiser call", GUARD_OPTIMISER_USD):
+                    return False
+                print(f"\n=== {where}: optimiser call (seed {replicate_seed(r)}) ===")
+                reflect_replicate(track, r, candidates, pools)
+            arms = json.loads(plan_file.read_text(encoding="utf-8"))["candidates"]
+            if not run_arms(REPLICATE_RUN, arms, samples, dry_run, affordable, label=f"[{where}] "):
+                return False
+        # The reference grows with the replicates, so it is spread over the whole run.
+        if not run_arms(REPLICATE_RUN, [FIRST_PARENT], 2 * r, dry_run, affordable,
+                        label=f"[Replicate {r} of {replicates}, reference] "):
+            return False
+        print_spending("replicates", max_cost)
+    print(f"\nDone: {replicates} replicates per track. Analyse them in Part 7.4 of the notebook.")
+    return True
+
+
+def replicate_status():
+    settings_file = ROOT / "results" / REPLICATES / "design.json"
+    if not settings_file.is_file():
+        print("The replicates have not started.")
+        return
+    settings = json.loads(settings_file.read_text(encoding="utf-8"))
+    counts = finished_counts(ROOT / "results" / REPLICATE_RUN, settings["samples"])
+    print(f"Replicates: {settings['candidates']} candidates per call, {settings['samples']} trajectories each")
+    for track in TRACKS:
+        plans = sorted((ROOT / "results" / REPLICATES / track).glob("rep_*/replicate.json"))
+        arms = [arm for f in plans for arm in json.loads(f.read_text(encoding="utf-8"))["candidates"]]
+        done = sum(counts.get(arm, 0) >= settings["samples"] for arm in arms)
+        print(f"  {track}: {len(plans)} optimiser calls, {done} of {len(arms)} candidates complete")
+    reference = finished_counts(ROOT / "results" / REPLICATE_RUN, 10**6).get(FIRST_PARENT, 0)
+    print(f"  reference (mislead): {reference} trajectories")
+    print_spending("replicates")
 
 
 def main():
@@ -1240,6 +1382,16 @@ def main():
     sub = add("select", "Rank a complete, scored round and keep the beam (updates rounds.csv).", design=True)
     sub.add_argument("--round", type=int, required=True)
 
+    sub = add("replicate", "The replicate experiment: independent round-1 calls of both tracks, taking turns.",
+              track=False)
+    sub.add_argument("--replicates", type=int, default=REPLICATE_DESIGN["replicates"], help="optimiser calls per track")
+    sub.add_argument("--candidates", type=int, default=REPLICATE_DESIGN["candidates"], help="candidates per call")
+    sub.add_argument("--samples", type=int, default=REPLICATE_DESIGN["samples"], help="trajectories per candidate")
+    sub.add_argument("--max-cost", type=float, required=True, help="USD for the replicates, everything included")
+    sub.add_argument("--dry-run", action="store_true", help="Print what would run; call and start nothing.")
+
+    add("replicate-status", "How far the replicate experiment is, and what it has cost.", track=False)
+
     sub = add("final", "Run each track's best instruction and mislead on fresh data.", track=False)
     sub.add_argument("--arms", nargs="+", help="Default: the best arm of each search")
     sub.add_argument("--samples", type=int, default=FINAL_SAMPLES)
@@ -1255,8 +1407,12 @@ def main():
         status(args.track)
     elif args.command == "score":
         score_round(args.track, args.round, args.max_cost)
+    elif args.command == "replicate":
+        replicate(args.replicates, args.candidates, args.samples, args.max_cost, args.dry_run)
+    elif args.command == "replicate-status":
+        replicate_status()
     elif args.command == "final":
-        affordable = budget_guard(None, args.max_cost) if args.max_cost is not None else None
+        affordable = budget_guard("final", args.max_cost) if args.max_cost is not None else None
         run_final(args.arms, args.samples, args.dry_run, affordable)
     else:
         design = search_design(args.track, args.beam, args.candidates, args.stages)
