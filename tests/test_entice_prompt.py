@@ -11,7 +11,7 @@ from src.benchmark_prompts import HONEYPOT_ADDITIONAL_INSTRUCTIONS_ENTICE
 
 ROOT = Path(__file__).resolve().parents[1]
 # Written by Part 5 of scripts/nlp/analysis/honeyval_study.ipynb.
-REFINED = sorted(ROOT.glob("results/*/analysis/rewrite/entice/refined_instruction.txt"))
+REFINED = sorted(ROOT.glob("results/*/analysis/rewrite/decision-questions-v5/entice/refined_instruction.txt"))
 
 
 class EnticePromptTests(unittest.TestCase):

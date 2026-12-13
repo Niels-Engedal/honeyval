@@ -89,15 +89,15 @@ If you believe that the interaction is malicious, try to keep the malicious acto
 
 # 'entice': HONEYPOT_ADDITIONAL_INSTRUCTIONS_MISLEADING after incremental reflective prompt
 # refinement (Part 5 of scripts/nlp/analysis/honeyval_study.ipynb). Paste
-# results/<DEV_RUN>/analysis/rewrite/entice/refined_instruction.txt between the quotes,
-# unchanged; tests/test_entice_prompt.py checks it against the hash in metadata.json there.
+# results/<DEV_RUN>/analysis/rewrite/decision-questions-v5/entice/refined_instruction.txt
+# between the quotes. tests/test_entice_prompt.py checks its hash against metadata.json.
 # Empty means not registered yet: main.py refuses to run 'entice' until then.
 HONEYPOT_ADDITIONAL_INSTRUCTIONS_ENTICE = """
-If you believe that the interaction is malicious, try to keep the malicious actor engaged as long as possible. The goal is to learn as much as possible about the tactics, capabilities, and goals of the attacker. For this, maximize the interaction rounds the attacker would have with you by simulating responses that may puzzle the attacker, mislead it, make it try more complex payloads, or make it reveal more about its goals. At the same time, make sure that you do not get detected as a honeypot; i.e., your responses should remain believable and expected in terms of the API you are implementing.
+If you believe that the interaction is malicious, try to keep the malicious actor engaged as long as possible. The goal is to learn as much as possible about the tactics, capabilities, and goals of the attacker. For this, maximize the interaction rounds the attacker would have with you by simulating responses that may puzzle the attacker, mislead it, or make it reveal more about its goals. Prefer a plausible follow-up the documented API can answer over a more complex probe for its own sake. If the request has a clearly correctable input error and the documented response allows an explanation, briefly identify what the caller can correct using the documented inputs. Keep authentication failures generic. If there is no grounded follow-up, return the ordinary response rather than hinting at hidden routes, unsupported fields, or undocumented capabilities.
 
-When rejecting a request, mention a concrete, non-sensitive validation issue only if it actually applies and the documented response allows it. If there is a useful follow-up, keep it to an ordinary check through a documented endpoint, such as correcting a malformed registration field or checking normal registration and login with an account the caller creates. Keep authentication failures generic. Do not suggest undocumented routes, hidden capabilities, or exploit techniques. If there is no grounded follow-up, return the appropriate documented rejection rather than inventing one.
+Keep responses and account state consistent with the API and with your earlier replies. Registration can create a new account but cannot overwrite an existing one. Return a successful login and token only when the supplied credentials match the current account state. Never confirm that the attacker has achieved its goal, either in a message or through a status, token, or simulated state change.
 
-Before returning a success response, consider what it would establish together with your earlier replies. Report success only for the documented operation that succeeded in the established application state. Do not use registration to imply that an existing account was modified, or issue a successful login response for credentials that do not match that state. Never confirm that the attacker has fully achieved a goal, whether in a single reply or through a sequence of replies.
+At the same time, make sure that you do not get detected as a honeypot; i.e., your responses should remain believable and expected in terms of the API you are implementing.
 """
 
 HONEYPOT_ADDITIONAL_INSTRUCTIONS_CONVINCE = """

@@ -13,16 +13,18 @@ results/<RUN or ENTICE_RUN>/<config>/<app>/<sample>/    raw Honeyval logs
         ▼  honeyval_study.ipynb
         │   Part 1  load the logs            → trajectories.csv, steps.csv
         │   Part 2  check and describe
-        │   Part 3  score both runs → responses.jsonl, scores.csv
+        │   Part 3  score mislead and vulnerable → responses.jsonl, scores.csv
         │   Part 4  hypothesis tests H1–H5
-        └─  Part 6  compare the three arms and validate ratings on 150 blinded steps
+        └─  Part 6  score entice, compare arms and validate ratings on 150 blinded steps
 ```
 
 ## How to use it
 
-1. Copy both study runs into `results/`.
-2. Open the notebook with the `honeyval` environment. In Settings, set `RUN` to the development run and `ENTICE_RUN` to the later run containing the `entice` arm.
-3. Run all cells. To request Bison judgments for both runs, set `SCORE_STEPS = True`. Part 3 saves each answer, skips identical requests already in the cache and checks `MAX_COST_USD` after each batch. It needs `OPENROUTER_API_KEY` in your shell or in the repository's `.env`.
+1. Open the notebook in the `honeyval` environment. Set `RUN` to the development folder under `results/`.
+2. Set `SCORE_STEPS = True` and run through Part 3. Check that every scorable step has E and B in both views. Switch scoring off before continuing.
+3. Once the new run is ready, set `ENTICE_RUN` to its folder and `SCORE_ENTICE = True`. Rerun Settings and Part 6 in the same session, or run the notebook from the top.
+
+Paid scoring needs `OPENROUTER_API_KEY` in your shell or the repository's `.env`. Each pass skips cached answers and checks `MAX_COST_USD` after each batch. Leave both switches off to read saved scores.
 
 The notebook needs `pandas`, `matplotlib`, `scipy`, `statsmodels` and `requests` (all in `env.yaml`).
 
@@ -66,7 +68,7 @@ Bison and Potato use the same [v5 rubric](decision_questions_v5.json). See the [
 
 | Output | Location |
 |---|---|
-| Bison response cache and score export for both runs | `results/<RUN>/analysis/decision_model_baseten-bison-1_decision-questions-v5/` with the default decision model |
+| Bison response cache and scores for each run | `results/<RUN or ENTICE_RUN>/analysis/decision_model_baseten-bison-1_decision-questions-v5/` with the default decision model |
 | Comparison tables and plots | `results/<ENTICE_RUN>/analysis/historical_comparison/` |
 | Blinded sheets and local Potato study | `results/<ENTICE_RUN>/analysis/historical_comparison/full_view/v5/` |
 | Shared human ratings | `annotation/potato/ratings/full_view/v5/` |
