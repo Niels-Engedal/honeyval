@@ -139,5 +139,31 @@ class ExperimentLauncherTests(unittest.TestCase):
         self.assertIn("'all' must be entered alone", result.stderr)
 
 
+def search_menu(*answers):
+    env = {**os.environ, "HONEYVAL_DRY_RUN": "1", "HONEYVAL_ENV_FILE": "/nonexistent"}
+    return subprocess.run(["bash", str(LAUNCHER), "search"], cwd=ROOT, input="\n".join(answers) + "\n",
+                          capture_output=True, text=True, env=env, check=False)
+
+
+class SearchMenuTests(unittest.TestCase):
+    def test_whole_search_keeps_the_design_unless_asked(self):
+        result = search_menu("1", "eb", "3", "4.5", "n", "", "", "")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("prompt_search.py loop --track eb --rounds 3 --max-cost 4.5\n", result.stdout)
+        result = search_menu("1", "no_eb", "3", "4.5", "n", "1", "4", "20")
+        self.assertIn("--beam 1 --candidates 4 --stages 20", result.stdout)
+
+    def test_final_and_estimate_need_no_track(self):
+        result = search_menu("4", "", "2.5", "y")
+        self.assertIn("prompt_search.py final --max-cost 2.5 --dry-run", result.stdout)
+        result = search_menu("5", "3", "", "", "")
+        self.assertIn("prompt_search.py estimate --rounds 3\n", result.stdout)
+
+    def test_invalid_stages_rejected(self):
+        result = search_menu("5", "3", "", "", "30,x")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Stages must look like 8,16,30", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

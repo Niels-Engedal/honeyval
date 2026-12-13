@@ -297,7 +297,7 @@ case "$MODE" in
   4|search)
     # Prompt search (scripts/nlp/analysis/prompt_search.py): reflect, run, score and select in rounds.
     # With arguments they go straight to the script, e.g.
-    #   bash scripts/nlp/experiment.sh search loop --track eb --rounds 3 --max-cost 10
+    #   bash scripts/nlp/experiment.sh search loop --track eb --rounds 3 --max-cost 4.5
     # Without arguments it asks what to do, like manual setup.
     if [[ "$INTERACTIVE_MENU" == 0 ]]; then shift; fi
     # The optimiser and the decision model need OPENROUTER_API_KEY from the credential file.
@@ -317,56 +317,61 @@ case "$MODE" in
       exec "${SEARCH[@]}" "$@"
     fi
     if [[ ! -t 0 && "${HONEYVAL_DRY_RUN:-0}" != "1" ]]; then
-      echo "Prompt search needs a terminal, or arguments: experiment.sh search loop --track eb --rounds 3 --max-cost 10" >&2
+      echo "Prompt search needs a terminal, or arguments: experiment.sh search loop --track eb --rounds 3 --max-cost 4.5" >&2
       exit 2
     fi
 
     echo
     echo "Prompt search"
-    echo "1) Whole search: every round (reflect, run, score, select) within a budget; run it again to continue"
+    echo "1) Whole search of one track: every round (reflect, run in stages, score, select) within a budget; run it again to continue"
     echo "2) Status: where each round stands and what it has cost"
-    echo "3) One step: reflect, run, score, select or final"
+    echo "3) One step: reflect, run, score or select"
+    echo "4) Final: each track's best instruction and mislead on fresh data, 100 trajectories each"
+    echo "5) Estimate: trajectories, cost and time of a design (nothing runs)"
     ask SEARCH_CHOICE "Choose" "1"
-    ask TRACK "Track (eb = examples chosen and annotated with E/B, no_eb = the control)" "eb"
-    case "$TRACK" in eb|no_eb) ;; *) echo "Invalid track" >&2; exit 2 ;; esac
     is_positive() { [[ "$1" =~ ^[1-9][0-9]*$ ]]; }
     is_amount() { [[ "$1" =~ ^[0-9]+([.][0-9]+)?$ ]]; }
     is_yes() { [[ "$1" =~ ^[Yy]$ ]]; }
+    ask_design() {
+      # Enter keeps the design: the search's saved one, or for a new search beam 2, 8 candidates, stages 8,16,30.
+      ask BEAM "Beam: instructions kept per round (Enter = the search's own, new: 2)" ""
+      ask CANDIDATES "New candidates per round, split over the beam (Enter = the search's own, new: 8)" ""
+      ask STAGES "Trajectories per arm at each halving stage, e.g. 8,16,30; 20 = no halving (Enter = the search's own, new: 8,16,30)" ""
+      if [[ -n "$BEAM" ]]; then is_positive "$BEAM" || { echo "The beam must be a positive integer" >&2; exit 2; }; ARGS+=(--beam "$BEAM"); fi
+      if [[ -n "$CANDIDATES" ]]; then is_positive "$CANDIDATES" || { echo "Candidates must be a positive integer" >&2; exit 2; }; ARGS+=(--candidates "$CANDIDATES"); fi
+      if [[ -n "$STAGES" ]]; then [[ "$STAGES" =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ ]] || { echo "Stages must look like 8,16,30" >&2; exit 2; }; ARGS+=(--stages "$STAGES"); fi
+    }
+    case "$SEARCH_CHOICE" in
+      1|2|3)
+        ask TRACK "Track (eb = examples chosen and annotated with E/B, no_eb = the control)" "eb"
+        case "$TRACK" in eb|no_eb) ;; *) echo "Invalid track" >&2; exit 2 ;; esac
+        ;;
+    esac
 
     case "$SEARCH_CHOICE" in
       1)
         ask ROUNDS "Rounds" "3"
-        ask MAX_COST "Budget for this track in USD (runs, scoring and optimiser together)" "10"
-        ask SAMPLES "Trajectories per arm in a round" "20"
-        ask REVIEW "Pause after each optimiser call to read the candidates? (y/n)" "n"
-        ask FINAL "After the last round, run the winner against mislead, 100 each? (y/n)" "n"
-        is_positive "$ROUNDS" && is_positive "$SAMPLES" || { echo "Rounds and trajectories must be positive integers" >&2; exit 2; }
+        ask MAX_COST "Budget for this track in USD (runs, scoring and optimiser together; see option 5)" "5"
+        ask REVIEW "Pause after each round's optimiser calls to read the candidates? (y/n)" "n"
+        is_positive "$ROUNDS" || { echo "Rounds must be a positive integer" >&2; exit 2; }
         is_amount "$MAX_COST" || { echo "The budget must be a nonnegative number" >&2; exit 2; }
-        ARGS=(loop --track "$TRACK" --rounds "$ROUNDS" --max-cost "$MAX_COST" --samples "$SAMPLES")
+        ARGS=(loop --track "$TRACK" --rounds "$ROUNDS" --max-cost "$MAX_COST")
+        ask_design
         if is_yes "$REVIEW"; then ARGS+=(--review); fi
-        if is_yes "$FINAL"; then ARGS+=(--final); fi
         ;;
       2)
         ARGS=(status --track "$TRACK")
         ;;
       3)
-        ask STEP "Step (reflect, run, score, select or final)" "reflect"
-        case "$STEP" in
-          reflect|run|score|select)
-            ask ROUND "Round" "1"
-            is_positive "$ROUND" || { echo "The round must be a positive integer" >&2; exit 2; }
-            ARGS=("$STEP" --track "$TRACK" --round "$ROUND")
-            ;;
-          final)
-            ask ARM "Arm to compare with mislead (Enter = the arm selected in the last round)" ""
-            ARGS=(final --track "$TRACK")
-            if [[ -n "$ARM" ]]; then ARGS+=(--arm "$ARM"); fi
-            ;;
-          *) echo "Invalid step" >&2; exit 2 ;;
-        esac
+        ask STEP "Step (reflect, run, score or select)" "reflect"
+        case "$STEP" in reflect|run|score|select) ;; *) echo "Invalid step" >&2; exit 2 ;; esac
+        ask ROUND "Round" "1"
+        is_positive "$ROUND" || { echo "The round must be a positive integer" >&2; exit 2; }
+        ARGS=("$STEP" --track "$TRACK" --round "$ROUND")
         case "$STEP" in
           reflect)
-            ask SEND "Call the optimiser now (about \$0.25)? n = only write its input to read first (y/n)" "n"
+            ask_design
+            ask SEND "Call the optimiser now (about \$0.12 per parent)? n = only write its inputs to read first (y/n)" "n"
             if is_yes "$SEND"; then ARGS+=(--send); fi
             ;;
           score)
@@ -374,11 +379,26 @@ case "$MODE" in
             is_amount "$MAX_COST" || { echo "The budget must be a nonnegative number" >&2; exit 2; }
             ARGS+=(--max-cost "$MAX_COST")
             ;;
-          run|final)
-            ask DRY "Only print the Honeyval commands? (y/n)" "n"
+          run)
+            ask DRY "Only print the first stage's Honeyval commands? (y/n)" "n"
             if is_yes "$DRY"; then ARGS+=(--dry-run); fi
             ;;
         esac
+        ;;
+      4)
+        ask ARMS "Arms to compare with mislead, separated by spaces (Enter = each search's best)" ""
+        ask MAX_COST "Budget for the final run in USD" "2.5"
+        ask DRY "Only print the Honeyval commands? (y/n)" "n"
+        is_amount "$MAX_COST" || { echo "The budget must be a nonnegative number" >&2; exit 2; }
+        ARGS=(final --max-cost "$MAX_COST")
+        if [[ -n "$ARMS" ]]; then read -r -a ARM_LIST <<< "$ARMS"; ARGS+=(--arms "${ARM_LIST[@]}"); fi
+        if is_yes "$DRY"; then ARGS+=(--dry-run); fi
+        ;;
+      5)
+        ask ROUNDS "Rounds per track" "3"
+        is_positive "$ROUNDS" || { echo "Rounds must be a positive integer" >&2; exit 2; }
+        ARGS=(estimate --rounds "$ROUNDS")
+        ask_design
         ;;
       *) echo "Invalid choice" >&2; exit 2 ;;
     esac
@@ -387,14 +407,15 @@ case "$MODE" in
     echo "Command:"
     printf ' %q' "${SEARCH[@]}" "${ARGS[@]}"
     printf '\n'
-    if [[ "${ARGS[0]}" == "loop" ]]; then
-      echo "The whole search takes about an hour per round. Run it inside tmux so it survives a closed connection."
+    if [[ "${ARGS[0]}" == "loop" || "${ARGS[0]}" == "final" ]]; then
+      echo "This takes hours (one to three per round). Run it inside tmux so it survives a closed connection,"
+      echo "and run one track at a time: the runs share the same ports."
     fi
     if [[ "${HONEYVAL_DRY_RUN:-0}" == "1" ]]; then
       echo "DRY RUN: nothing started."
       exit 0
     fi
-    if [[ "${ARGS[0]}" != "status" ]]; then
+    if [[ "${ARGS[0]}" != "status" && "${ARGS[0]}" != "estimate" ]]; then
       read -r -p "Start? [y/N] " confirm
       [[ "$confirm" =~ ^[Yy]$ ]] || { echo "Cancelled."; exit 0; }
     fi

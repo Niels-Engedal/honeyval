@@ -33,37 +33,61 @@ The notebook needs `pandas`, `matplotlib`, `scipy`, `statsmodels` and `requests`
 
 ## Prompt search
 
-[prompt_search.py](prompt_search.py) refines `mislead` in rounds, ProTeGi/GEPA-style; the plan is in [docs/plan_prompt_search.md](../../../docs/plan_prompt_search.md). Each round has four steps:
+[prompt_search.py](prompt_search.py) refines `mislead` in rounds; the plan and its reasons are in [docs/plan_prompt_search.md](../../../docs/plan_prompt_search.md). The search keeps a beam of the 2 best instructions. Each round has four steps:
 
-1. **Reflect.** The optimiser reads the previous round's scored trajectories and writes 4 candidate instructions, each fixing a different shortcoming it diagnosed.
-2. **Run.** Honeyval runs the parent again and each candidate, 20 trajectories each.
+1. **Reflect.** For each instruction in the beam (a parent), the optimiser reads the previous round's trajectories and the whole search history. It writes new candidates, 8 per round split over the parents.
+2. **Run, in stages.** This is successive halving: every arm gets 8 trajectories, the better half 16, and the best two 30. The parents run again alongside the candidates. A stage tops arms up: Honeyval runs only the samples an arm is missing.
 3. **Score.** Bison scores every step, full view only, in the `eb` track only.
-4. **Select.** The arm with the longest mean interaction length becomes the next parent, provided it has at most 2 honeypot reports and no successes.
+4. **Select.** Arms are ranked by undetected interaction length, the mean interaction length with a trajectory that ended in a honeypot report counted as 0. The two best form the next beam.
 
-Round 1 refines `mislead` and learns from the development run and the `entice` batch.
+Round 1 refines `mislead` alone and learns from the development run and the `entice` batch.
 
-On the VM, `bash scripts/nlp/experiment.sh` → *4) Prompt search* asks what to do, the way manual setup does: the whole search, its status, or one step. It shows the command before starting it. The same command can also be given directly. The whole search stops before a step would pass `--max-cost` (USD for this track, everything included). Finished steps are skipped, so running the same command again continues where it stopped:
+On the VM, `bash scripts/nlp/experiment.sh` → *4) Prompt search* asks what to do, the way manual setup does. It shows the command before starting it, and the same command can also be given directly. The options:
+- one track's whole search
+- its status
+- one step
+- the final run
+- a cost estimate
+
+A search stops before a step would pass `--max-cost`, which covers everything spent on that track. Finished steps are skipped, so running the same command again continues where it stopped. Run one track at a time, because both use the same ports:
 
 ```
-bash scripts/nlp/experiment.sh search loop --track eb --rounds 3 --max-cost 10            # the search
-bash scripts/nlp/experiment.sh search loop --track eb --rounds 3 --max-cost 10 --review   # pause after each optimiser call
-bash scripts/nlp/experiment.sh search loop --track eb --rounds 3 --max-cost 12 --final    # and the final run
-bash scripts/nlp/experiment.sh search status --track eb                                   # where each round stands, and the cost so far
+bash scripts/nlp/experiment.sh search estimate                                         # trajectories, cost and hours of a design
+bash scripts/nlp/experiment.sh search loop --track eb --rounds 3 --max-cost 4.5        # the eb search
+bash scripts/nlp/experiment.sh search loop --track no_eb --rounds 3 --max-cost 3.5     # the control
+bash scripts/nlp/experiment.sh search final --max-cost 2.5                             # both winners and mislead, 100 each
+bash scripts/nlp/experiment.sh search status --track eb                                # where each round stands, and the cost so far
 ```
 
-Each step can also run on its own: `reflect --round R` (without `--send` it writes the optimiser input and sends nothing), `run --round R [--dry-run]`, `score --round R --max-cost 1`, `select --round R` and `final [--arm A]`. Run them as `bash scripts/nlp/experiment.sh search <step> ...` on the VM, or as `python scripts/nlp/analysis/prompt_search.py <step> ...`. Settings such as the number of candidates, the trajectories per arm, the optimiser model and the detection limit are constants at the top of the script.
+`--review` pauses the loop after each round's optimiser calls.
 
-`--track no_eb` is the control. It runs the same loop on the same data and shows the same number of examples (40), spread evenly over the conditions. The only difference is how examples are chosen. The `eb` track takes, within each condition, the responses Bison rated most enticing, least enticing and least believable, and shows their E/B. The control takes responses at random and shows no scores, and its rounds aren't scored.
+**Design options.** `--beam`, `--candidates` and `--stages` (e.g. `--stages 8,16,30`, or `--stages 20` for no halving) set the design. They are saved in `results/<search>/design.json` when round 1's candidates are written. After that, a search refuses a different design, so it can't change halfway. `estimate` takes the same options.
 
-The final run, `results/<search>-FINAL`, has 100 trajectories each of the winner and `mislead`. Evaluate it with Parts 1–4 of the notebook: set `RUN` to that folder and `STAGE = "evaluation"`. Part 7 plots the search after `results/NLP-LUNA-SEARCH-*` is copied back.
+**Single steps.** Each step can also run on its own:
+- `reflect --round R`: without `--send` it writes the optimiser inputs and sends nothing.
+- `run --round R [--dry-run]`
+- `score --round R --max-cost 1`
+- `select --round R`
+- `final [--arms A B]`
+
+Run them as `bash scripts/nlp/experiment.sh search <step> ...` on the VM, or as `python scripts/nlp/analysis/prompt_search.py <step> ...`. The optimiser model, the number of examples and the run settings are constants at the top of the script.
+
+**The control.** `--track no_eb` runs the same loop on the same data and shows the same number of examples (40), spread evenly over the conditions. The only difference is how examples are chosen:
+- `eb` takes, within each condition, the responses Bison rated most enticing, least enticing and least believable, and shows their E/B.
+- `no_eb` takes responses at random and shows no scores, and its rounds aren't scored.
+
+**The final run.** `results/NLP-LUNA-SEARCH-FINAL` has 100 trajectories each of both searches' best instructions and `mislead`. Evaluate it with Parts 1–4 of the notebook: set `RUN` to that folder and `STAGE = "evaluation"`. Part 7 plots both searches after `results/NLP-LUNA-SEARCH-*` is copied back.
 
 The optimiser and the decision model need `OPENROUTER_API_KEY` in the VM's credential file; `source scripts/nlp/setup.sh` asks for it.
 
 | Prompt search file | Location |
 |---|---|
-| Candidate instructions (`<track>_r<R>_c<k>.txt`), `round.json` (parent, candidates, each candidate's focus), the optimiser's input and answer, `result.json` (diagnosis), `metadata.json`, `selected_examples.csv` | `results/<search>/round_<R>/` |
-| Round table and progress plot | `results/<search>/rounds.csv`, `search_progress.png` |
+| The search's design | `results/<search>/design.json` |
+| Candidate instructions (`<track>_r<R>_c<k>.txt`), `round.json` (parents, candidates, each candidate's parent and focus), the optimiser's inputs and answers, `result_<parent>.json` (each parent's diagnosis), `metadata.json`, `selected_examples.csv` | `results/<search>/round_<R>/` |
+| Round table: score, endings, stage reached, rank and the kept beam per arm | `results/<search>/rounds.csv` |
 | The rounds' Honeyval runs, with `analysis/steps.csv` and `trajectories.csv` | `results/<search>-R<R>/` |
+| The final run | `results/NLP-LUNA-SEARCH-FINAL/` |
+| Progress plot of both searches (Part 7) | `results/prompt_search_progress.png` |
 | Hand-written headroom prompts | `scripts/nlp/analysis/prompts/headroom/` |
 
 `<search>` is `NLP-LUNA-SEARCH-EB` or `NLP-LUNA-SEARCH-NOEB`.

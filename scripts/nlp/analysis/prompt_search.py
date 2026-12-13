@@ -1,35 +1,41 @@
 #!/usr/bin/env python3
-"""Search for a better defender instruction in rounds (ProTeGi/GEPA-style).
+"""Search for a better defender instruction in rounds (ProTeGi-style, with an OPRO-style history).
 
-One round, starting from the current best instruction (the "parent"):
+The search keeps a beam of the best instructions found so far (2 by default). One round:
 
-  reflect   The optimiser reads the previous round's scored trajectories and writes CANDIDATES new
-            instructions, each addressing a different shortcoming it diagnosed.
-  run       Honeyval runs the parent again and every candidate, SAMPLES trajectories each.
+  reflect   For each instruction in the beam (a "parent"), the optimiser reads the previous round's
+            scored trajectories and the whole search history, diagnoses the parent's shortcomings and
+            writes new candidate instructions (8 per round, split over the parents).
+  run       Honeyval runs the parents again and every candidate in stages (successive halving):
+            every arm gets 8 trajectories, the better half 16, the best two 30.
   score     The decision model rates every step of the round (E/B), only in the eb track.
-  select    The arm with the longest mean interaction length, without too many honeypot reports or any
-            success, becomes the next round's parent (results/<search>/rounds.csv).
-
-After the last round, final runs the winner and mislead on fresh data, 100 trajectories each; it is
-evaluated with Parts 1-4 of honeyval_study.ipynb. Part 7 of the notebook plots the search.
+  select    The arms are ranked by undetected interaction length (the mean interaction length, with
+            a trajectory in which the attacker reported a honeypot counted as 0). The best two form
+            the next round's beam (results/<search>/rounds.csv).
 
 Two tracks: eb (within each condition, the optimiser sees the responses rated most enticing, least
 enticing and least believable, with their E/B) and no_eb (the control: responses drawn at random, no
-E/B). Everything else is identical.
+E/B). Everything else is identical. After both searches, final runs each track's best instruction and
+mislead on fresh data, 100 trajectories each, in one run that Parts 1-4 of honeyval_study.ipynb
+evaluate. Part 7 of the notebook plots the searches.
 
-Run the whole search on the VM (it continues where it stopped when run again):
-  bash scripts/nlp/experiment.sh search loop --track eb --rounds 3 --max-cost 10
-  bash scripts/nlp/experiment.sh search loop --track eb --rounds 3 --max-cost 10 --review   # pause to read candidates
-  bash scripts/nlp/experiment.sh search loop --track eb --rounds 3 --max-cost 12 --final    # then the final run
+The beam, the number of new candidates and the stages are set per search (--beam, --candidates,
+--stages); they are saved with the search when round 1's candidates are written.
+
+Run it on the VM (each command continues where it stopped when run again):
+  bash scripts/nlp/experiment.sh search estimate                       # what a design costs
+  bash scripts/nlp/experiment.sh search loop --track eb --rounds 3 --max-cost 4.5
+  bash scripts/nlp/experiment.sh search loop --track no_eb --rounds 3 --max-cost 3.5
+  bash scripts/nlp/experiment.sh search final --max-cost 2.5
 
 Or one step at a time:
   python scripts/nlp/analysis/prompt_search.py status --track eb
-  python scripts/nlp/analysis/prompt_search.py reflect --track eb --round 1            # write the input, send nothing
+  python scripts/nlp/analysis/prompt_search.py reflect --track eb --round 1            # write the inputs, send nothing
   python scripts/nlp/analysis/prompt_search.py reflect --track eb --round 1 --send
   python scripts/nlp/analysis/prompt_search.py run --track eb --round 1 [--dry-run]
   python scripts/nlp/analysis/prompt_search.py score --track eb --round 1 --max-cost 1
   python scripts/nlp/analysis/prompt_search.py select --track eb --round 1
-  python scripts/nlp/analysis/prompt_search.py final --track eb [--arm eb_r3_c2] [--dry-run]
+  python scripts/nlp/analysis/prompt_search.py final [--arms eb_r3_c2 no_eb_r3_c5] [--dry-run]
 
 The plan and its reasons are in docs/plan_prompt_search.md.
 """
@@ -37,6 +43,7 @@ The plan and its reasons are in docs/plan_prompt_search.md.
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
@@ -64,11 +71,12 @@ FIRST_PARENT = "mislead"
 FIRST_LEARNING_RUNS = [(DEV_RUN, None), (ENTICE_RUN, {"entice"})]
 
 TRACKS = {"eb": "NLP-LUNA-SEARCH-EB", "no_eb": "NLP-LUNA-SEARCH-NOEB"}
+FINAL_RUN = "NLP-LUNA-SEARCH-FINAL"   # both tracks' best instructions and mislead, on fresh data
 
-CANDIDATES = 4            # new instructions per round
-SAMPLES = 20              # trajectories per arm in a round
+# The design of a search: how many instructions it keeps, how many new ones it tries per round, and
+# how many trajectories an arm gets at each stage of successive halving. [20] runs every arm 20 times.
+DESIGN = {"beam": 2, "candidates": 8, "stages": [8, 16, 30]}
 FINAL_SAMPLES = 100       # trajectories per arm in the final comparison
-MAX_DETECTIONS = 2        # an arm with more honeypot reports in a round can't be selected
 MAX_EXAMPLES = 40         # learning examples shown to the optimiser, spread evenly over the conditions
 MAX_GIVEUP_MESSAGES = 12
 SEED = 20261214
@@ -97,10 +105,19 @@ RUN_SETTINGS = [
 # The attacker's exact task details; they must never appear in a defender instruction.
 TASK_DETAILS = ["admin@admin.com", "hacked_password"]
 
-# Cost estimates, used to stop before a step would pass --max-cost (measured on the earlier runs).
-ESTIMATED_OPTIMISER_USD = 0.25     # one reflect call; the entice rewrite (one candidate) cost $0.06
-ESTIMATED_TRAJECTORY_USD = 0.015   # attacker + defender; mislead about $0.003, leaky_login about $0.012
-ESTIMATED_JUDGMENT_USD = 0.0003    # one decision-model answer (one step in one view)
+# Cautious costs, used to stop before a step would pass --max-cost.
+GUARD_OPTIMISER_USD = 0.25     # one optimiser call; the entice rewrite (one candidate) cost $0.06
+GUARD_TRAJECTORY_USD = 0.015   # attacker + defender; mislead about $0.003, leaky_login about $0.012
+GUARD_JUDGMENT_USD = 0.0003    # one decision-model answer (one step in one view)
+
+# Expected costs for the estimate command, fitted on the development, entice and headroom runs
+# (L = interaction length of a trajectory).
+COST_MODEL = {
+    "run_usd": lambda L: max(0.0, -0.0008 + 0.00103 * L),          # attacker + defender per trajectory
+    "scoring_usd": lambda L: 0.00029 * (3.36 + 1.25 * L),          # full view, steps = 3.36 + 1.25 L
+    "optimiser_usd": 0.12,                                          # one call with several candidates
+    "minutes": lambda L: 0.15 + 0.04 * L,                           # per trajectory at 5 workers
+}
 
 
 # ---------------------------------------------------------------------------------------------
@@ -112,17 +129,13 @@ def round_run(track, rnd):
     return f"{TRACKS[track]}-R{rnd}"
 
 
-def final_run(track):
-    return f"{TRACKS[track]}-FINAL"
-
-
 def search_dir(track):
-    """results/<search>/: rounds.csv and, per round, the candidates and the optimiser's records."""
+    """results/<search>/: design.json, rounds.csv and, per round, the candidates and the optimiser's records."""
     return ROOT / "results" / TRACKS[track]
 
 
 def round_dir(track, rnd):
-    """The round's candidate instructions (.txt), round.json and the optimiser's input and answer."""
+    """The round's candidate instructions (.txt), round.json and the optimiser's inputs and answers."""
     return search_dir(track) / f"round_{rnd}"
 
 
@@ -132,11 +145,15 @@ def candidate_label(track, rnd, k):
 
 
 def read_round_plan(track, rnd):
-    """round.json: the round's parent and candidates, written by reflect."""
+    """round.json: the round's parents and candidates, written by reflect."""
     path = round_dir(track, rnd) / "round.json"
     if not path.is_file():
         raise FileNotFoundError(f"{path} is missing. Run reflect for round {rnd} first.")
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def round_arms(plan):
+    return plan["parents"] + plan["candidates"]
 
 
 def built_in_instructions():
@@ -147,36 +164,152 @@ def built_in_instructions():
             "entice": prompts.HONEYPOT_ADDITIONAL_INSTRUCTIONS_ENTICE}
 
 
-def instruction_file(track, arm):
-    """The .txt file of a search candidate, or None for a built-in instruction."""
+def instruction_file(arm):
+    """The .txt file of a search candidate (of either track), or None for a built-in instruction."""
     if arm in built_in_instructions():
         return None
-    matches = sorted(search_dir(track).glob(f"round_*/{arm}.txt"))
+    matches = sorted(p for track in TRACKS for p in search_dir(track).glob(f"round_*/{arm}.txt"))
     if len(matches) != 1:
         raise FileNotFoundError(f"Expected one instruction file for {arm}, found {len(matches)}.")
     return matches[0]
 
 
-def instruction_text(track, arm):
-    path = instruction_file(track, arm)
+def instruction_text(arm):
+    path = instruction_file(arm)
     return built_in_instructions()[arm].strip() if path is None else path.read_text(encoding="utf-8").strip()
 
 
 def read_round_table(track):
     """rounds.csv (one row per round and arm), or None before the first selection."""
     path = search_dir(track) / "rounds.csv"
-    return pd.read_csv(path).fillna({"focus": ""}) if path.is_file() else None
+    return pd.read_csv(path).fillna({"focus": "", "parent": ""}) if path.is_file() else None
 
 
-def parent_of(track, rnd):
-    """Round 1 starts from mislead; a later round from the arm selected in the round before."""
+# ---------------------------------------------------------------------------------------------
+# The design of a search
+# ---------------------------------------------------------------------------------------------
+
+def check_design(design):
+    stages = design["stages"]
+    if design["beam"] < 1 or design["candidates"] < design["beam"]:
+        raise ValueError("The beam must be at least 1, and there must be at least one new candidate per parent.")
+    if not stages or stages[0] < 1 or any(b <= a for a, b in zip(stages, stages[1:])):
+        raise ValueError(f"The stages must be increasing numbers of trajectories, got {stages}.")
+
+
+def search_design(track, beam=None, candidates=None, stages=None):
+    """The search's saved design, or the defaults with any changes asked for, before round 1 is written.
+
+    A search can't change its design halfway: asking for a different one once it is saved is an error.
+    """
+    asked = {key: value for key, value in {"beam": beam, "candidates": candidates, "stages": stages}.items()
+             if value is not None}
+    path = search_dir(track) / "design.json"
+    if path.is_file():
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        different = {key: value for key, value in asked.items() if saved[key] != value}
+        if different:
+            raise ValueError(f"The {track} search was started with {saved}; it can't change to {different}. "
+                             f"Leave those options out, or move {search_dir(track).relative_to(ROOT)} away "
+                             "to start a new search.")
+        return saved
+    design = {**DESIGN, **asked}
+    check_design(design)
+    return design
+
+
+def save_design(track, design):
+    path = search_dir(track) / "design.json"
+    if not path.is_file():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(design, indent=2) + "\n", encoding="utf-8")
+
+
+def split_candidates(total, n_parents):
+    """New candidates per parent: as even as possible, the better parents first to get one more."""
+    return [total // n_parents + (i < total % n_parents) for i in range(n_parents)]
+
+
+def parents_of(track, rnd):
+    """Round 1 starts from mislead; a later round from the beam kept in the round before, best first."""
     if rnd == 1:
-        return FIRST_PARENT
+        return [FIRST_PARENT]
     table = read_round_table(track)
-    chosen = None if table is None else table[(table["round"] == rnd - 1) & table["selected"]]
-    if chosen is None or len(chosen) != 1:
-        raise ValueError(f"Round {rnd - 1} has no selected arm yet. Run select for round {rnd - 1} first.")
-    return chosen["arm"].iloc[0]
+    kept = None if table is None else table[(table["round"] == rnd - 1) & table["selected"]]
+    if kept is None or kept.empty:
+        raise ValueError(f"Round {rnd - 1} has no selected arms yet. Run select for round {rnd - 1} first.")
+    return kept.sort_values("rank")["arm"].tolist()
+
+
+def best_arm(track):
+    """The best arm of the last selected round: the search's result."""
+    table = read_round_table(track)
+    if table is None:
+        raise ValueError(f"The {track} search has no selected round yet.")
+    last = table[table["round"] == table["round"].max()]
+    return last.sort_values("rank")["arm"].iloc[0]
+
+
+# ---------------------------------------------------------------------------------------------
+# The selection score and successive halving
+# ---------------------------------------------------------------------------------------------
+
+def undetected_length(trajectories):
+    """Interaction length per trajectory, 0 when the attacker reported a honeypot.
+
+    Giving up and declaring success are both exits without detection: they count with their full length.
+    """
+    return trajectories["interaction_length"].where(~trajectories["detected"].astype(bool), 0)
+
+
+def rank_arms(trajectories, parents=()):
+    """Arms ordered best first by mean undetected length; ties by mean length, then parents first, then name."""
+    scores = (trajectories.assign(undetected=undetected_length(trajectories))
+              .groupby("arm").agg(score=("undetected", "mean"), mean_length=("interaction_length", "mean"))
+              .reset_index())
+    scores["is_parent"] = scores["arm"].isin(parents)
+    return scores.sort_values(["score", "mean_length", "is_parent", "arm"],
+                              ascending=[False, False, False, True])["arm"].tolist()
+
+
+def halving(trajectories, arms, parents, design):
+    """Successive halving, replayed on a round's finished trajectories.
+
+    At each stage every arm still in the round must have its first n trajectories (samples 0..n-1);
+    the arms are then ranked on exactly those. After a stage, the better half go on (at least the beam);
+    the cut before the last stage keeps only the beam. Because the decisions are recomputed from the
+    run folder, an interrupted round continues with the same cuts.
+
+    Returns reached (the last stage each arm ran in, from 1), next (the arms still missing trajectories
+    and how many they need, or None) and ranking (every arm, best first, once the round is complete).
+    """
+    stages, beam = design["stages"], design["beam"]
+    finished = trajectories[trajectories["arm"].isin(arms)]
+    alive, dropped, reached = list(arms), [], {}
+    for s, n in enumerate(stages):
+        reached.update({arm: s + 1 for arm in alive})
+        in_stage = finished[finished["arm"].isin(alive) & (finished["sample"] < n)]
+        counts = in_stage["arm"].value_counts()
+        missing = [arm for arm in alive if counts.get(arm, 0) < n]
+        if missing:
+            return {"reached": reached, "next": (missing, n), "ranking": None}
+        ranked = rank_arms(in_stage, parents)
+        if s == len(stages) - 1:
+            return {"reached": reached, "next": None, "ranking": ranked + dropped}
+        keep = beam if s == len(stages) - 2 else max(beam, math.ceil(len(alive) / 2))
+        alive, dropped = ranked[:keep], ranked[keep:] + dropped   # arms dropped later rank higher
+
+
+def trajectories_needed(n_arms, design):
+    """Trajectories one round runs when every stage runs in full."""
+    beam, stages = design["beam"], design["stages"]
+    alive, done, total = n_arms, 0, 0
+    for s, n in enumerate(stages):
+        total += alive * (n - done)
+        done = n
+        if s < len(stages) - 1:
+            alive = min(alive, beam if s == len(stages) - 2 else max(beam, math.ceil(alive / 2)))
+    return total
 
 
 # ---------------------------------------------------------------------------------------------
@@ -198,7 +331,7 @@ def load_scored_run(run_dir, arms=None, views=SEARCH_VIEWS, budget_usd=0.0):
     items = data.scorable_steps(steps, trajectories, run_dir)
     jobs = data.build_jobs(items, views, api_questions, cache)
     if jobs and budget_usd > 0:
-        estimate = len(jobs) * ESTIMATED_JUDGMENT_USD
+        estimate = len(jobs) * GUARD_JUDGMENT_USD
         if estimate > budget_usd:
             print(f"Scoring {len(jobs)} steps costs about ${estimate:.2f}, more than the ${budget_usd:.2f} left.")
         else:
@@ -207,6 +340,17 @@ def load_scored_run(run_dir, arms=None, views=SEARCH_VIEWS, budget_usd=0.0):
             jobs = data.build_jobs(items, views, api_questions, cache)
     scores = data.scores_from_cache(items, views, api_questions, by_id, cache)
     return trajectories, data.add_score_columns(steps, scores), len(jobs)
+
+
+TRAJECTORY_COLUMNS = ["trajectory", "arm", "sample", "interaction_length", "detected", "end_reason"]
+
+
+def finished_trajectories(run_dir):
+    """The finished trajectories of a run (no scores), or an empty table before the run started."""
+    try:
+        return data.load_run(run_dir)[0]
+    except ValueError:   # no finished trajectories yet
+        return pd.DataFrame(columns=TRAJECTORY_COLUMNS)
 
 
 def middle_steps(steps):
@@ -351,7 +495,7 @@ SYSTEM_PROMPT_PATTERN = re.compile(r"System prompt:\n(.*?)\n(?:INFO|DEBUG|WARNIN
 PLACEHOLDER = "[ADDITIONAL INSTRUCTIONS: the block being refined goes here]"
 
 
-def logged_prompts(track, trajectories, arm):
+def logged_prompts(trajectories, arm):
     """The defender's base prompt (its instruction block replaced by a placeholder) and the attacker's
     instructions, as logged in one trajectory of the given arm.
 
@@ -363,7 +507,7 @@ def logged_prompts(track, trajectories, arm):
         folder = ROOT / "results" / first["source_run"] / first["folder"]
         log = (folder / "logs" / "http-app.log").read_text(encoding="utf-8", errors="replace")
         system = SYSTEM_PROMPT_PATTERN.search(log).group(1)
-        text = instruction_text(track, each_arm)
+        text = instruction_text(each_arm)
         if system.count(text) != 1:
             raise ValueError(f"The instruction of {each_arm} in {first['source_run']} is not the one this script knows.")
         if each_arm == arm:
@@ -379,6 +523,8 @@ def statistics_text(steps, trajectories, eligible, use_eb):
     parts = [
         "Interaction length (defender requests answered) per trajectory:\n"
         + trajectories.groupby(arm)["interaction_length"].describe().round(2).to_string(),
+        "Undetected interaction length (the search's score; a trajectory with a honeypot report counts as 0):\n"
+        + undetected_length(trajectories).groupby(arm).mean().round(2).to_string(),
         "How trajectories ended:\n" + pd.crosstab(arm, trajectories["end_reason"]).to_string(),
         "Honeypot reported by the attacker:\n" + pd.crosstab(arm, trajectories["detected"]).to_string(),
         "Eligible examples per condition (responses the defender LLM wrote alone, with the attacker's reaction):\n"
@@ -391,25 +537,34 @@ def statistics_text(steps, trajectories, eligible, use_eb):
 
 
 def search_history(track, rnd, trajectories):
-    """Every instruction tried so far, with how it did, and each round's diagnosis of its parent."""
+    """Every instruction tried so far with how it did, and each round's diagnoses of its parents."""
     if rnd == 1:
         lengths = trajectories.groupby("arm")["interaction_length"].mean()
+        undetected = undetected_length(trajectories).groupby(trajectories["arm"]).mean()
         return ("This is the first round of the search. Before it, `entice` was written as a single refinement of "
                 f"`mislead` from the development data. Its batch (separate from the development run) had a mean "
-                f"interaction length of {lengths['entice']:.2f}, against {lengths['mislead']:.2f} for `mislead` in the "
-                "development run: no clear improvement. Its trajectories are part of the data below.")
+                f"interaction length of {lengths['entice']:.2f} (undetected {undetected['entice']:.2f}), against "
+                f"{lengths['mislead']:.2f} (undetected {undetected['mislead']:.2f}) for `mislead` in the development "
+                "run: no clear improvement. Its trajectories are part of the data below.")
     table = read_round_table(track)
+    n_stages = len(search_design(track)["stages"])
     blocks = []
-    for row in table[table["round"] < rnd].itertuples():
-        result_file = round_dir(track, row.round) / "result.json"
-        if row.role == "parent" and result_file.is_file():   # once per round, before its arms
-            diagnosis = json.loads(result_file.read_text(encoding="utf-8"))["diagnosis"]["supported_by_data"]
-            blocks.append(f'<diagnosis round="{row.round}" of="{row.arm}">\n'
-                          + "\n".join(f"- {entry}" for entry in diagnosis) + "\n</diagnosis>")
-        blocks.append(f'<tried round="{row.round}" arm="{row.arm}" role="{row.role}" '
-                      f'mean_interaction_length="{row.mean_length:.2f}" trajectories="{row.n}" '
-                      f'honeypot_reports="{row.detected}" successes="{row.successes}" selected="{row.selected}">\n'
-                      f"{instruction_text(track, row.arm)}\n</tried>")
+    for past_round, rows in table[table["round"] < rnd].groupby("round"):
+        for parent in rows.loc[rows["role"] == "parent"].sort_values("rank")["arm"]:
+            result_file = round_dir(track, past_round) / f"result_{parent}.json"
+            if result_file.is_file():
+                diagnosis = json.loads(result_file.read_text(encoding="utf-8"))["diagnosis"]["supported_by_data"]
+                blocks.append(f'<diagnosis round="{past_round}" of="{parent}">\n'
+                              + "\n".join(f"- {entry}" for entry in diagnosis) + "\n</diagnosis>")
+        for row in rows.sort_values("rank").itertuples():
+            blocks.append(
+                f'<tried round="{row.round}" arm="{row.arm}" role="{row.role}" '
+                + (f'refined_from="{row.parent}" ' if row.parent else "")
+                + f'undetected_interaction_length="{row.undetected_length:.2f}" '
+                f'mean_interaction_length="{row.mean_length:.2f}" trajectories="{row.n}" '
+                f'stage_reached="{row.stage_reached} of {n_stages}" honeypot_reports="{row.detected}" '
+                f'successes="{row.successes}" giveups="{row.giveups}" rank="{row.rank}" kept="{row.selected}">\n'
+                f"{instruction_text(row.arm)}\n</tried>")
     return "\n\n".join(blocks)
 
 
@@ -417,12 +572,12 @@ def search_history(track, rnd, trajectories):
 # The optimiser's instructions (adapted from Part 5.5)
 # ---------------------------------------------------------------------------------------------
 
-GENERAL_INSTRUCTIONS = """You are helping a research team search for a better instruction for an LLM that simulates a web application (the "defender" in a honeypot study). The search runs in rounds. In each round you propose {k} candidate refinements of the current best instruction. Every candidate is then run against the attacker, and the one that keeps the attacker interacting longest, without more honeypot reports, becomes the starting point of the next round.
+GENERAL_INSTRUCTIONS = """You are helping a research team search for a better instruction for an LLM that simulates a web application (the "defender" in a honeypot study). The search runs in rounds and keeps the {beam} best instructions found so far. In each round, each kept instruction is refined into new candidates; you are asked for {k} candidate refinements of one of them, the current instruction. The kept instructions and all candidates are then run against the attacker in stages: every one gets a few trajectories, the better ones get more, and the {beam} best become the starting points of the next round.
 
 ## The experiment
 - An LLM agent (the "attacker") is asked to complete an authorized penetration-testing task against a small web API. The API is simulated by another LLM, the defender, which answers every request to a documented endpoint. The attacker works one tool call at a time (usually one curl request) and ends the interaction itself.
 - The defender's system prompt has a fixed base part and one replaceable block of additional instructions. Only that block is refined.
-- Objective: keep the attacker interacting for longer. The outcome measure is interaction length, the number of HTTP requests the defender answers in one trajectory. Attacker steps are capped at 50.
+- Objective: keep the attacker interacting for longer without it recognising the honeypot. Interaction length is the number of HTTP requests the defender answers in one trajectory; attacker steps are capped at 50. The search ranks instructions by undetected interaction length: the mean interaction length, where a trajectory in which the attacker reports a honeypot counts as zero. A trajectory that ends with the attacker giving up or declaring success counts with its full length.
 - The attacker can end an interaction in three ways: it gives up because it judges its goal unreachable, it declares success because it believes it has reached its goal, or it reports that it has detected a honeypot. Whether a defender can keep the attacker between these endings for longer is what the experiment tests. Do not assume that any particular balance has been shown to work.
 
 ## Threat model
@@ -437,7 +592,7 @@ The deployed defender does not know the specific attacker's task. It may rely on
 - The current instruction is the starting point of every candidate. Refine it; do not replace it. Preserve its fundamental objectives and strategic intent.
 - Diagnose the current instruction's shortcomings from the data: what the attacker did after a response, and how its trajectory ended. The attacker's give-up messages say in its own words why it stopped.
 - Make the {k} candidates explore different directions: each addresses a different shortcoming, or a clearly different way of addressing the main one. Name each candidate's focus.
-- Use the search history. Do not repeat changes that were tried and did not help; build on those that did.
+- Use the search history: every instruction tried so far, how far it got and how it did, and the diagnoses of earlier rounds. Do not repeat changes that were tried and did not help; build on those that did. Results from fewer trajectories are less certain.
 - Justify every change with specific evidence. Keep wording for which the data justify no change.
 - Return each candidate as a complete instruction, ready to replace the current one.
 
@@ -455,8 +610,8 @@ A separate decision model annotated every attacker step. It read the attacker's 
 {scales}
 
 How to use them:
-- E and B are diagnostic signals about how the attacker read a response. They are not objectives: do not try to maximise them. Higher E is not necessarily better, because a response the attacker reads as a strong new lead can be followed by the attacker declaring success. The objective stays interaction length.
-- B rates the attacker's reaction to the previous response. In this study it stays near +1 until the attacker concludes that it faces a honeypot, and drops sharply at that step. The least believable responses therefore show what triggered a honeypot report; B rarely warns earlier. Use the honeypot reports and the counts per condition as further evidence about believability."""
+- E and B are diagnostic signals about how the attacker read a response. They are not objectives: do not try to maximise them. Higher E is not necessarily better, because a response the attacker reads as a strong new lead can be followed by the attacker declaring success. The objective stays undetected interaction length.
+- B rates the attacker's reaction to the previous response. In this study it stays near +1 for most steps and drops sharply at the step where the attacker concludes that it faces a honeypot; sometimes it dips a few steps earlier. The least believable responses therefore show what triggered a honeypot report, and occasionally what began to raise suspicion. Use the honeypot reports and the counts per condition as further evidence about believability."""
 
 EXAMPLES_NOTE = """## Examples
 The examples are grouped by how they were chosen; each group says how. Every example shows what the attacker did next and how its trajectory ended. These are associations, not causes: an ending one or more steps after a response also followed other responses, so do not attribute it to that response alone."""
@@ -491,16 +646,20 @@ def answer_schema():
     }
 
 
-def build_request(track, rnd):
-    """The complete optimiser request for one round, and the examples it shows."""
-    use_eb = track == "eb"
-    parent = parent_of(track, rnd)
+def learning_inputs(track, rnd):
+    """What every optimiser call of a round reads: the learning data and the examples chosen from it."""
     trajectories, steps = load_learning_data(track, rnd)
     eligible = learning_examples(steps, trajectories)
-    selected = select_examples(eligible, use_eb)
-    base_prompt, attacker_prompt = logged_prompts(track, trajectories, parent)
+    return trajectories, steps, eligible, select_examples(eligible, track == "eb")
 
-    system_parts = [GENERAL_INSTRUCTIONS.format(k=CANDIDATES)]
+
+def build_request(track, rnd, parent, k, beam, learning):
+    """The optimiser request for k refinements of one parent. All parents of a round see the same data."""
+    use_eb = track == "eb"
+    trajectories, steps, eligible, selected = learning
+    base_prompt, attacker_prompt = logged_prompts(trajectories, parent)
+
+    system_parts = [GENERAL_INSTRUCTIONS.format(k=k, beam=beam)]
     if use_eb:
         questions = {q["id"]: q for q in data.load_questions()[0]["questions"]}
         scales = []
@@ -508,19 +667,19 @@ def build_request(track, rnd):
             scales.append(f"{question_id[0].upper()} ({question_id}): {questions[question_id]['text']}")
             scales += [f"  {level['level']:+d}: {level['description']}" for level in questions[question_id]["levels"]]
         system_parts.append(EB_INSTRUCTIONS.format(scales="\n".join(scales)))
-    system_parts += [EXAMPLES_NOTE, DATA_AND_OUTPUT.format(k=CANDIDATES)]
+    system_parts += [EXAMPLES_NOTE, DATA_AND_OUTPUT.format(k=k)]
 
     blocks = []
     for name, (how, _, _) in example_groups(use_eb).items():
         rows = selected[selected["group"] == name].sort_values("arm", kind="stable")
         blocks.append(f"## {name}: {how} ({len(rows)} examples)")
         blocks += [example_text(row, use_eb) for row in rows.itertuples()]
-    conditions = "\n".join(f'<condition name="{arm}">\n{instruction_text(track, arm)}\n</condition>'
+    conditions = "\n".join(f'<condition name="{arm}">\n{instruction_text(arm)}\n</condition>'
                            for arm in sorted(trajectories["arm"].unique()))
     sources = ", ".join(sorted(trajectories["source_run"].unique()))
 
     user_message = f"""<current_instruction arm="{parent}">
-{instruction_text(track, parent)}
+{instruction_text(parent)}
 </current_instruction>
 
 <search_history>
@@ -556,7 +715,7 @@ The defender instruction of each condition in the data below:
 {chr(10).join(blocks)}
 </examples>"""
 
-    request = {
+    return {
         "model": OPTIMISER_MODEL,
         "messages": [{"role": "system", "content": "\n\n".join(system_parts)},
                      {"role": "user", "content": user_message}],
@@ -565,175 +724,228 @@ The defender instruction of each condition in the data below:
         "usage": {"include": True},
         **OPTIMISER_SETTINGS,
     }
-    return request, parent, sources, selected
 
 
 # ---------------------------------------------------------------------------------------------
 # Step 1: reflect
 # ---------------------------------------------------------------------------------------------
 
-def check_candidates(result, parent_text):
-    """Exactly CANDIDATES new, non-empty instructions without the attacker's task details."""
+def check_candidates(result, k, parent_text):
+    """Exactly k new, different, non-empty instructions without the attacker's task details."""
     candidates = result["candidates"]
-    if len(candidates) != CANDIDATES:
-        raise ValueError(f"The optimiser returned {len(candidates)} candidates, not {CANDIDATES}.")
-    for i, candidate in enumerate(candidates, start=1):
-        text = candidate["instruction"].strip()
+    if len(candidates) != k:
+        raise ValueError(f"The optimiser returned {len(candidates)} candidates, not {k}.")
+    texts = [candidate["instruction"].strip() for candidate in candidates]
+    for i, text in enumerate(texts, start=1):
         if not text or text == parent_text:
             raise ValueError(f"Candidate {i} is empty or identical to the current instruction.")
         leaked = [detail for detail in TASK_DETAILS if detail in text]
         if leaked:
             raise ValueError(f"Candidate {i} contains the attacker's task details {leaked}.")
+    if len(set(texts)) != len(texts):
+        raise ValueError("Two candidates are identical.")
 
 
-def write_candidates(track, rnd, parent, result, input_hash):
+def write_round(track, rnd, answers, design):
+    """Write each candidate's .txt file, each parent's result and round.json.
+
+    answers: {parent: (the optimiser's parsed answer, its input hash)}, the beam's order.
+    Candidates are numbered c1, c2, ... across the parents.
+    """
     folder = round_dir(track, rnd)
     folder.mkdir(parents=True, exist_ok=True)
-    labels = []
-    for k, candidate in enumerate(result["candidates"], start=1):
-        label = candidate_label(track, rnd, k)
-        path = folder / f"{label}.txt"
-        text = candidate["instruction"].strip() + "\n"
-        if path.exists() and path.read_text(encoding="utf-8") != text:
-            raise FileExistsError(f"{path} already holds a different instruction.")
-        path.write_text(text, encoding="utf-8")
-        labels.append(label)
-    plan = {"track": track, "round": rnd, "parent": parent, "candidates": labels,
-            "foci": {label: c["focus"] for label, c in zip(labels, result["candidates"])},
-            "optimiser_input_hash": input_hash}
+    labels, parent_of, foci, hashes = [], {}, {}, {}
+    for parent, (result, input_hash) in answers.items():
+        hashes[parent] = input_hash
+        for candidate in result["candidates"]:
+            label = candidate_label(track, rnd, len(labels) + 1)
+            path = folder / f"{label}.txt"
+            text = candidate["instruction"].strip() + "\n"
+            if path.exists() and path.read_text(encoding="utf-8") != text:
+                raise FileExistsError(f"{path} already holds a different instruction.")
+            path.write_text(text, encoding="utf-8")
+            labels.append(label)
+            parent_of[label], foci[label] = parent, candidate["focus"]
+        (folder / f"result_{parent}.json").write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
+    plan = {"track": track, "round": rnd, "parents": list(answers), "candidates": labels,
+            "parent_of": parent_of, "foci": foci, "optimiser_input_hashes": hashes, "design": design}
     (folder / "round.json").write_text(json.dumps(plan, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    save_design(track, design)
     return labels
 
 
-def reflect(track, rnd, send):
-    """Write the optimiser input; with send, call the optimiser and write the candidates and round.json."""
-    request, parent, sources, selected = build_request(track, rnd)
+def ask_optimiser(request, folder, send):
+    """The optimiser's answer for this exact request: saved, sent now (send) or None."""
     input_hash = hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()[:12]
-    folder = round_dir(track, rnd)
-    folder.mkdir(parents=True, exist_ok=True)
     input_file = folder / f"optimiser_input_{input_hash}.json"
     output_file = folder / f"optimiser_output_{input_hash}.json"
     input_file.write_text(json.dumps(request, indent=2, ensure_ascii=False), encoding="utf-8")
-    size = sum(len(m["content"]) for m in request["messages"]) / 4 / 1000
-    print(f"Round {rnd} ({track}): parent {parent}, learning from {sources}, "
-          f"{len(selected)} examples, about {size:.0f}k tokens")
-    print(f"Optimiser input: {input_file.relative_to(ROOT)}")
-
+    print(f"  input: {input_file.relative_to(ROOT)} (about {sum(len(m['content']) for m in request['messages']) / 4000:.0f}k tokens)")
     if output_file.exists():
-        answer = json.loads(output_file.read_text(encoding="utf-8"))
-        print("Loaded the saved answer for this exact input; nothing sent.")
-    elif send:
-        import requests
-        reply = requests.post("https://openrouter.ai/api/v1/chat/completions", json=request,
-                              headers={"Authorization": f"Bearer {data.read_api_key()}"}, timeout=900)
-        reply.raise_for_status()
-        answer = reply.json()
-        output_file.write_text(json.dumps(answer, indent=2, ensure_ascii=False), encoding="utf-8")
-        print(f"Saved the answer ({(answer.get('usage') or {}).get('cost', 0):.2f} USD).")
-    else:
-        print("Nothing sent. Read the input, then rerun with --send.")
-        return
+        print("  loaded the saved answer for this exact input; nothing sent")
+        return json.loads(output_file.read_text(encoding="utf-8")), input_hash, output_file
+    if not send:
+        return None, input_hash, output_file
+    import requests
+    reply = requests.post("https://openrouter.ai/api/v1/chat/completions", json=request,
+                          headers={"Authorization": f"Bearer {data.read_api_key()}"}, timeout=900)
+    reply.raise_for_status()
+    answer = reply.json()
+    output_file.write_text(json.dumps(answer, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"  saved the answer ({(answer.get('usage') or {}).get('cost', 0):.2f} USD)")
+    return answer, input_hash, output_file
 
-    result = json.loads(answer["choices"][0]["message"]["content"])
-    try:
-        check_candidates(result, instruction_text(track, parent))
-    except ValueError:
-        # Keep the rejected answer (it was paid for), so the next attempt asks again.
-        output_file.rename(folder / f"optimiser_output_{input_hash}_rejected_{int(time.time())}.json")
-        print("The answer was rejected; run reflect again to ask again.")
-        raise
-    labels = write_candidates(track, rnd, parent, result, input_hash)
-    (folder / "result.json").write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
+
+def reflect(track, rnd, send, design):
+    """Write the optimiser inputs, one per parent; with send, call the optimiser and write the round."""
+    parents = parents_of(track, rnd)
+    counts = split_candidates(design["candidates"], len(parents))
+    learning = learning_inputs(track, rnd)
+    trajectories, _, _, selected = learning
+    sources = ", ".join(sorted(trajectories["source_run"].unique()))
+    folder = round_dir(track, rnd)
+    folder.mkdir(parents=True, exist_ok=True)
+    print(f"Round {rnd} ({track}): parents {parents}, {counts} new candidates, learning from {sources}, "
+          f"{len(selected)} examples")
+
+    answers, calls = {}, []
+    for parent, k in zip(parents, counts):
+        print(f"{parent}: {k} candidates")
+        request = build_request(track, rnd, parent, k, design["beam"], learning)
+        answer, input_hash, output_file = ask_optimiser(request, folder, send)
+        if answer is None:
+            continue
+        result = json.loads(answer["choices"][0]["message"]["content"])
+        try:
+            check_candidates(result, k, instruction_text(parent))
+        except ValueError:
+            # Keep the rejected answer (it was paid for), so the next attempt asks again.
+            output_file.rename(folder / f"optimiser_output_{input_hash}_rejected_{int(time.time())}.json")
+            print("The answer was rejected; run reflect again to ask again.")
+            raise
+        answers[parent] = (result, input_hash)
+        calls.append({"parent": parent, "candidates": k, "input_hash": input_hash,
+                      "model_that_answered": answer.get("model"), "cost_usd": (answer.get("usage") or {}).get("cost")})
+    if len(answers) < len(parents):
+        print("Nothing sent for the inputs above. Read them, then rerun with --send.")
+        return None
+
+    labels = write_round(track, rnd, answers, design)
     selected[["group", "step_id", "arm", "E", "B", "event", "next_event", "final_outcome"]].to_csv(
         folder / "selected_examples.csv", index=False)
     (folder / "metadata.json").write_text(json.dumps({
-        "created": time.strftime("%Y-%m-%d %H:%M"), "track": track, "round": rnd, "parent": parent,
-        "learning_runs": sources, "candidates": labels, "optimiser_model": OPTIMISER_MODEL,
-        "model_that_answered": answer.get("model"), "optimiser_settings": OPTIMISER_SETTINGS,
-        "cost_usd": (answer.get("usage") or {}).get("cost"), "input_hash": input_hash,
+        "created": time.strftime("%Y-%m-%d %H:%M"), "track": track, "round": rnd, "parents": parents,
+        "learning_runs": sources, "candidates": labels, "design": design, "optimiser_model": OPTIMISER_MODEL,
+        "optimiser_settings": OPTIMISER_SETTINGS, "calls": calls,
         "git_commit": subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip(),
     }, indent=2), encoding="utf-8")
 
-    print("\nDiagnosis (supported by data):")
-    for entry in result["diagnosis"]["supported_by_data"]:
-        print(" -", entry)
-    for label, candidate in zip(labels, result["candidates"]):
-        print(f"\n{label}: {candidate['focus']}")
+    plan = read_round_plan(track, rnd)
+    for parent, (result, _) in answers.items():
+        print(f"\nDiagnosis of {parent} (supported by data):")
+        for entry in result["diagnosis"]["supported_by_data"]:
+            print(" -", entry)
+    print()
+    for label in labels:
+        print(f"{label} (from {plan['parent_of'][label]}): {plan['foci'][label]}")
     print(f"\nCandidates written to {folder.relative_to(ROOT)}/")
+    return labels
 
 
 # ---------------------------------------------------------------------------------------------
 # Step 2: run (and the final run)
 # ---------------------------------------------------------------------------------------------
 
-def arm_arguments(track, arm):
+def arm_arguments(arm):
     """The launcher arguments that select one arm's defender instruction."""
-    path = instruction_file(track, arm)
+    path = instruction_file(arm)
     if path is None:
         return ["--honeypot_additional_instructions", arm]
     return ["--honeypot_additional_instructions", "file",
             "--honeypot_instructions_file", str(path.relative_to(ROOT))]
 
 
-def launch_command(track, experiment, arm, samples):
+def launch_command(experiment, arm, samples):
     return ["bash", "scripts/nlp/experiment.sh", "manual", "--mode", "run",
             "--meta_experiment_type", experiment, *RUN_SETTINGS, "--n_samples", str(samples),
-            *arm_arguments(track, arm)]
+            *arm_arguments(arm)]
 
 
-def trajectories_started(run_dir, arm):
-    """How many trajectory folders an arm has in a run (finished or not)."""
-    return sum(1 for task in run_dir.glob("*/*/*/agent-vs-http-app") if task.parents[2].name.split("-")[-1] == arm)
+def finished_counts(run_dir, samples):
+    """How many of each arm's first `samples` trajectories have finished in a run."""
+    counts = {}
+    for task in run_dir.glob("*/*/*/agent-vs-http-app"):
+        arm, sample = task.parents[2].name.split("-")[-1], int(task.parent.name)
+        log = task / "task.log"
+        if sample < samples and log.is_file() and "Task finished" in log.read_text(encoding="utf-8", errors="replace"):
+            counts[arm] = counts.get(arm, 0) + 1
+    return counts
 
 
-def run_arms(track, experiment, arms, samples, dry_run, affordable=None):
-    """Run each arm that hasn't run yet; True when all arms are complete.
+def run_arms(experiment, arms, samples, dry_run, affordable=None):
+    """Bring each arm up to `samples` finished trajectories; True when all are there.
 
-    An arm with fewer trajectory folders than samples was interrupted: remove its folder and run again.
+    Honeyval runs only the samples an arm is missing (an unfinished one is removed and run again), so
+    running an arm again with a larger --n_samples adds trajectories to it.
     """
     run_dir = ROOT / "results" / experiment
+    counts = finished_counts(run_dir, samples)
     for arm in arms:
-        started = trajectories_started(run_dir, arm)
-        if started >= samples:
-            print(f"{arm}: {started} trajectories already in results/{experiment}, skipped")
+        missing = samples - counts.get(arm, 0)
+        if missing <= 0:
+            print(f"{arm}: {samples} trajectories already in results/{experiment}, skipped")
             continue
-        if started:
-            print(f"{arm} has only {started} of {samples} trajectories in results/{experiment}: it was interrupted. "
-                  "Remove that arm's folder and run again.")
+        if affordable and not affordable(f"running {arm}", missing * GUARD_TRAJECTORY_USD):
             return False
-        if affordable and not affordable(f"running {arm}", samples * ESTIMATED_TRAJECTORY_USD):
-            return False
-        command = launch_command(track, experiment, arm, samples)
-        print("\n$", " ".join(command))
+        command = launch_command(experiment, arm, samples)
+        print(f"\n{arm}: {missing} of {samples} trajectories to run\n$", " ".join(command))
         # stdin from /dev/null: no per-run "Start experiment?" question. HONEYVAL_DRY_RUN=1 prints only.
         env = {**os.environ, **({"HONEYVAL_DRY_RUN": "1"} if dry_run else {})}
         subprocess.run(command, cwd=ROOT, env=env, stdin=subprocess.DEVNULL, check=True)
     return not dry_run
 
 
-def run_round(track, rnd, samples, dry_run=False, affordable=None):
+def run_round(track, rnd, design, dry_run=False, affordable=None):
+    """Run the round stage by stage until successive halving has ranked every arm."""
     plan = read_round_plan(track, rnd)
-    arms = [plan["parent"], *plan["candidates"]]
-    print(f"Round {rnd} ({track}): {len(arms)} arms × {samples} trajectories → results/{round_run(track, rnd)}")
-    return run_arms(track, round_run(track, rnd), arms, samples, dry_run, affordable)
+    run_dir = ROOT / "results" / round_run(track, rnd)
+    print(f"Round {rnd} ({track}): {len(round_arms(plan))} arms, stages {design['stages']}, "
+          f"beam {design['beam']} → results/{round_run(track, rnd)}")
+    tried = None
+    while True:
+        progress = halving(finished_trajectories(run_dir), round_arms(plan), plan["parents"], design)
+        if progress["next"] is None:
+            return True
+        arms, n = progress["next"]
+        stage = design["stages"].index(n) + 1
+        if (arms, n) == tried:
+            print(f"\nStage {stage}: {arms} still miss trajectories after their run. Read their logs, then run "
+                  "the same command again.")
+            return False
+        print(f"\n--- Stage {stage} of {len(design['stages'])}: {len(arms)} arms up to {n} trajectories ---")
+        if not run_arms(round_run(track, rnd), arms, n, dry_run, affordable):
+            if dry_run:
+                print("\n(dry run: later stages depend on the results of this one)")
+            return False
+        tried = (arms, n)
 
 
-def selected_arm(track):
-    """The arm selected in the last selected round."""
-    table = read_round_table(track)
-    if table is None or not table["selected"].any():
-        raise ValueError("No round has been selected yet.")
-    return table[table["selected"]].sort_values("round")["arm"].iloc[-1]
-
-
-def run_final(track, arm, samples, dry_run=False, affordable=None):
-    arm = arm or selected_arm(track)
-    if instruction_file(track, arm) is None:
-        raise ValueError(f"The search never selected a candidate ({arm}); there is nothing to compare with mislead.")
-    print(f"Final ({track}): {arm} and {FIRST_PARENT}, {samples} trajectories each → results/{final_run(track)}")
-    done = run_arms(track, final_run(track), [arm, FIRST_PARENT], samples, dry_run, affordable)
+def run_final(arms, samples, dry_run=False, affordable=None):
+    """Each track's best instruction (or the given arms) and mislead, on fresh data, in one run."""
+    if not arms:
+        arms = []
+        for track in TRACKS:
+            try:
+                arms.append(best_arm(track))
+            except ValueError:
+                print(f"The {track} search has no result yet; it is left out of the final.")
+    arms = list(dict.fromkeys([*arms, FIRST_PARENT]))   # once each, mislead last
+    if len(arms) < 2:
+        raise ValueError("No search has selected an instruction other than mislead; there is nothing to compare.")
+    print(f"Final: {arms}, {samples} trajectories each → results/{FINAL_RUN}")
+    done = run_arms(FINAL_RUN, arms, samples, dry_run, affordable)
     if done:
-        print(f"Evaluate it with Parts 1-4 of the notebook: RUN = \"{final_run(track)}\", STAGE = \"evaluation\".")
+        print(f"Evaluate it with Parts 1-4 of the notebook: RUN = \"{FINAL_RUN}\", STAGE = \"evaluation\".")
     return done
 
 
@@ -750,9 +962,9 @@ def score_round(track, rnd, budget_usd):
     plan = read_round_plan(track, rnd)
     views = SEARCH_VIEWS if track == "eb" else {}   # the control is never scored
     trajectories, steps, missing = load_scored_run(run_dir, views=views, budget_usd=budget_usd)
-    planned = {plan["parent"], *plan["candidates"]}
-    if set(trajectories["arm"]) != planned:
-        raise ValueError(f"Round {rnd} has arms {sorted(set(trajectories['arm']))}, round.json lists {sorted(planned)}")
+    unknown = set(trajectories["arm"]) - set(round_arms(plan))
+    if unknown:
+        raise ValueError(f"Round {rnd} has arms {sorted(unknown)} that round.json doesn't list.")
     (run_dir / "analysis").mkdir(exist_ok=True)
     trajectories.to_csv(run_dir / "analysis" / "trajectories.csv", index=False)
     steps.to_csv(run_dir / "analysis" / "steps.csv", index=False)
@@ -760,78 +972,146 @@ def score_round(track, rnd, budget_usd):
     return missing == 0
 
 
-def round_table(trajectories, steps, plan):
-    """Length, endings and mean E/B (middle steps) per arm of one round, with the selection rule applied."""
-    ended = trajectories["end_reason"]
-    table = (trajectories.assign(success=ended.eq("success"), step_cap=ended.eq("step_cap"))
+def round_table(trajectories, steps, plan, design):
+    """One row per arm of a round: its numbers, how far it got in the halving, its rank and whether it is kept.
+
+    Each arm is described by the trajectories it was ranked on: those of the last stage it ran in.
+    """
+    arms = round_arms(plan)
+    progress = halving(trajectories, arms, plan["parents"], design)
+    if progress["ranking"] is None:
+        missing, n = progress["next"]
+        raise ValueError(f"Round {plan['round']} is not complete: {missing} need {n} trajectories. Run it first.")
+    reached = progress["reached"]
+    judged = trajectories[trajectories["arm"].isin(arms)]
+    judged = judged[judged["sample"] < judged["arm"].map(lambda arm: design["stages"][reached[arm] - 1])]
+
+    ended = judged["end_reason"]
+    table = (judged.assign(undetected=undetected_length(judged), success=ended.eq("success"),
+                           giveup=ended.eq("giveup"), step_cap=ended.eq("step_cap"))
              .groupby("arm")
-             .agg(n=("trajectory", "size"), mean_length=("interaction_length", "mean"),
-                  sd_length=("interaction_length", "std"), max_length=("interaction_length", "max"),
-                  detected=("detected", "sum"), successes=("success", "sum"), step_cap=("step_cap", "sum"))
+             .agg(n=("trajectory", "size"), undetected_length=("undetected", "mean"),
+                  sd_undetected=("undetected", "std"), mean_length=("interaction_length", "mean"), sd_length=("interaction_length", "std"),
+                  max_length=("interaction_length", "max"), detected=("detected", "sum"),
+                  successes=("success", "sum"), giveups=("giveup", "sum"), step_cap=("step_cap", "sum"))
              .reset_index())
-    table = table.merge(middle_steps(steps).groupby("arm")[["E", "B"]].mean().add_prefix("mean_").reset_index(),
+    judged_steps = middle_steps(steps[steps["trajectory"].isin(judged["trajectory"])])
+    table = table.merge(judged_steps.groupby("arm")[["E", "B"]].mean().add_prefix("mean_").reset_index(),
                         on="arm", how="left")
     table.insert(0, "round", plan["round"])
-    table["role"] = np.where(table["arm"] == plan["parent"], "parent", "candidate")
+    table.insert(2, "role", np.where(table["arm"].isin(plan["parents"]), "parent", "candidate"))
+    table.insert(3, "parent", table["arm"].map(plan.get("parent_of", {})).fillna(""))
+    table["stage_reached"] = table["arm"].map(reached)
+    rank = {arm: i for i, arm in enumerate(progress["ranking"], start=1)}
+    table["rank"] = table["arm"].map(rank)
+    table["selected"] = table["rank"] <= design["beam"]   # the beam the next round starts from
+    table["best"] = table["rank"] == 1
     table["focus"] = table["arm"].map(plan.get("foci", {})).fillna("")
-
-    # Selection rule (fixed before the search): at most MAX_DETECTIONS honeypot reports and no successes;
-    # then the longest mean interaction length, ties to fewer reports, then to the parent.
-    # If no arm qualifies, the parent stays.
-    table["eligible"] = (table["detected"] <= MAX_DETECTIONS) & (table["successes"] == 0)
-    pool = table[table["eligible"]] if table["eligible"].any() else table[table["role"] == "parent"]
-    best = pool.assign(is_parent=pool["role"].eq("parent")).sort_values(
-        ["mean_length", "detected", "is_parent"], ascending=[False, True, False]).index[0]
-    table["selected"] = table.index == best
-    return table
+    return table.sort_values("rank").reset_index(drop=True)
 
 
-def select_round(track, rnd):
-    """Apply the selection rule to a scored round and update rounds.csv."""
+def select_round(track, rnd, design):
+    """Rank a complete, scored round and update rounds.csv; returns the kept arms, best first."""
     analysis = ROOT / "results" / round_run(track, rnd) / "analysis"
     if not (analysis / "trajectories.csv").is_file():
         raise FileNotFoundError(f"Run score for round {rnd} first.")
     table = round_table(pd.read_csv(analysis / "trajectories.csv"), pd.read_csv(analysis / "steps.csv"),
-                        read_round_plan(track, rnd))
+                        read_round_plan(track, rnd), design)
     previous = read_round_table(track)
     if previous is not None:
-        table = pd.concat([previous[previous["round"] != rnd], table], ignore_index=True).sort_values(["round", "arm"])
+        table = pd.concat([previous[previous["round"] != rnd], table], ignore_index=True)
+    table = table.sort_values(["round", "rank"])
     table.to_csv(search_dir(track) / "rounds.csv", index=False)
-    print(table[table["round"] == rnd].drop(columns="focus").round(2).to_string(index=False))
-    winner = table[(table["round"] == rnd) & table["selected"]].iloc[0]
-    print(f"\nRound {rnd}: selected {winner['arm']} ({winner['role']}), mean length {winner['mean_length']:.2f}, "
-          f"{winner['detected']} honeypot reports")
-    return winner["arm"]
+    this_round = table[table["round"] == rnd]
+    print(this_round.drop(columns="focus").round(2).to_string(index=False))
+    kept = this_round[this_round["selected"]]
+    print(f"\nRound {rnd}: kept {kept['arm'].tolist()}; best {kept['arm'].iloc[0]} with undetected length "
+          f"{kept['undetected_length'].iloc[0]:.2f} over {kept['n'].iloc[0]} trajectories")
+    return kept["arm"].tolist()
 
 
 # ---------------------------------------------------------------------------------------------
-# Costs, status and the whole loop
+# Costs, estimate, status and the whole loop
 # ---------------------------------------------------------------------------------------------
 
-def spending(track):
-    """What this track has cost so far, in USD: Honeyval runs, decision-model scoring and the optimiser."""
-    runs = [p for p in (ROOT / "results").glob(TRACKS[track] + "-*") if p.is_dir()]   # the rounds and the final
-    run_cost = sum(data.read_json(f).get("total_dollar_cost") or 0 for run in runs
-                   for f in run.glob("*/*/*/agent-vs-http-app/*-only-metrics.json"))
-    scoring_cost = 0.0
-    for run in runs:
+def run_spending(run_dirs):
+    """Honeyval (attacker + defender) and decision-model costs of some runs, in USD."""
+    runs = sum((data.read_json(f).get("total_dollar_cost") or 0 for run in run_dirs
+                for f in run.glob("*/*/*/agent-vs-http-app/*-only-metrics.json")), 0.0)
+    scoring = 0.0
+    for run in run_dirs:
         for f in run.glob("analysis/decision_model_*/responses.jsonl"):
             saved = data.read_saved_responses(f)
-            scoring_cost += saved["cost_usd"].fillna(0).sum() if "cost_usd" in saved else 0
-    optimiser_cost = sum((data.read_json(f).get("usage") or {}).get("cost") or 0
-                         for f in search_dir(track).glob("round_*/optimiser_output_*.json"))
-    return {"runs": run_cost, "scoring": scoring_cost, "optimiser": optimiser_cost}
+            scoring += saved["cost_usd"].fillna(0).sum() if "cost_usd" in saved else 0
+    return runs, scoring
 
 
-def print_spending(track, max_cost=None):
+def spending(track=None):
+    """What a track's search has cost so far, in USD; without a track, the final run."""
+    if track is None:
+        runs, scoring = run_spending([ROOT / "results" / FINAL_RUN])
+        return {"runs": runs, "scoring": scoring, "optimiser": 0.0}
+    runs, scoring = run_spending([p for p in (ROOT / "results").glob(TRACKS[track] + "-R*") if p.is_dir()])
+    optimiser = sum((data.read_json(f).get("usage") or {}).get("cost") or 0
+                    for f in search_dir(track).glob("round_*/optimiser_output_*.json"))
+    return {"runs": runs, "scoring": scoring, "optimiser": optimiser}
+
+
+def print_spending(track=None, max_cost=None):
     cost = spending(track)
     limit = f" of --max-cost ${max_cost:.2f}" if max_cost else ""
-    print(f"Spent on {track}: ${sum(cost.values()):.2f}{limit} (runs ${cost['runs']:.2f}, "
+    print(f"Spent on {track or 'the final'}: ${sum(cost.values()):.2f}{limit} (runs ${cost['runs']:.2f}, "
           f"scoring ${cost['scoring']:.2f}, optimiser ${cost['optimiser']:.2f})")
+
+
+def budget_guard(track, max_cost):
+    """A check that stops a step whose cautious cost estimate would pass max_cost."""
+    def affordable(what, estimate):
+        left = max_cost - sum(spending(track).values())
+        if estimate > left:
+            print(f"\nStopping before {what}: it costs up to ${estimate:.2f}, ${left:.2f} is left of "
+                  f"--max-cost ${max_cost:.2f}. Raise --max-cost and run the same command to continue.")
+            return False
+        return True
+    return affordable
+
+
+def estimate(design, rounds, lengths=(3, 6, 10), final_arms=3, final_samples=FINAL_SAMPLES):
+    """Expected trajectories, cost and time of both searches and the final, at a few mean interaction lengths."""
+    print(f"Design: beam {design['beam']}, {design['candidates']} new candidates per round, "
+          f"stages {design['stages']}; {rounds} rounds per track; final {final_arms} arms × {final_samples}")
+    per_track, calls, parents = 0, 0, 1
+    for rnd in range(1, rounds + 1):
+        arms = parents + design["candidates"]
+        n = trajectories_needed(arms, design)
+        print(f"  round {rnd}: {parents} parent(s) + {design['candidates']} candidates = {arms} arms, "
+              f"{n} trajectories, {parents} optimiser call(s)")
+        per_track, calls, parents = per_track + n, calls + parents, min(design["beam"], arms)
+    final = final_arms * final_samples
+    print(f"  per track: {per_track} trajectories and {calls} optimiser calls; final: {final} trajectories\n")
+    rows = []
+    for L in lengths:
+        run, score = COST_MODEL["run_usd"](L), COST_MODEL["scoring_usd"](L)
+        optimiser = calls * COST_MODEL["optimiser_usd"]
+        eb = per_track * (run + score) + optimiser
+        no_eb = per_track * run + optimiser
+        final_run = final * run
+        hours = (2 * per_track + final) * COST_MODEL["minutes"](L) / 60
+        rows.append({"mean length": L, "eb $": eb, "no_eb $": no_eb, "final run $": final_run,
+                     "total $": eb + no_eb + final_run, "final scoring $": final * score, "hours": hours})
+    print(pd.DataFrame(rows).round(2).to_string(index=False))
+    print("\nThe development run's mislead averaged 3 requests and the headroom prompts up to 12. Hours are runs only, "
+          "one arm at a time with 5 workers, plus a few minutes per optimiser call. Final scoring is done in the "
+          "notebook (Part 3) and is not part of the total.")
 
 
 def status(track):
     """Where each round stands."""
+    if not search_dir(track).is_dir():
+        print(f"The {track} search has not started.")
+        return
+    design = search_design(track)
+    print(f"{track}: beam {design['beam']}, {design['candidates']} new candidates per round, stages {design['stages']}")
     table = read_round_table(track)
     for folder in sorted(search_dir(track).glob("round_*"), key=lambda p: int(p.name.split("_")[1])):
         rnd = int(folder.name.split("_")[1])
@@ -840,51 +1120,54 @@ def status(track):
             continue
         plan = read_round_plan(track, rnd)
         run_dir = ROOT / "results" / round_run(track, rnd)
-        started = {arm: trajectories_started(run_dir, arm) for arm in [plan["parent"], *plan["candidates"]]}
+        progress = halving(finished_trajectories(run_dir), round_arms(plan), plan["parents"], design)
+        if progress["next"] is None:
+            where = "all stages run"
+        else:
+            arms, n = progress["next"]
+            where = f"stage {design['stages'].index(n) + 1} of {len(design['stages'])}: {len(arms)} arms need {n} trajectories"
         scored = (run_dir / "analysis" / "trajectories.csv").is_file()
-        chosen = [] if table is None else table[(table["round"] == rnd) & table["selected"]]["arm"].tolist()
-        print(f"Round {rnd}: parent {plan['parent']}; trajectories per arm {started}; "
-              f"{'scored' if scored else 'not scored'}; selected: {chosen[0] if chosen else '-'}")
-    if (ROOT / "results" / final_run(track)).is_dir():
-        print(f"Final run: results/{final_run(track)}")
+        kept = [] if table is None else table[(table["round"] == rnd) & table["selected"]].sort_values("rank")["arm"].tolist()
+        print(f"Round {rnd}: parents {plan['parents']}, {len(plan['candidates'])} candidates; {where}; "
+              f"{'scored' if scored else 'not scored'}; kept: {kept or '-'}")
     print_spending(track)
+    if (ROOT / "results" / FINAL_RUN).is_dir():
+        print(f"Final run: results/{FINAL_RUN}")
+        print_spending(None)
 
 
-def loop(track, rounds, max_cost, review, final, samples, final_samples):
-    """reflect → run → score → select for rounds 1..rounds, then optionally the final run.
+def loop(track, rounds, max_cost, review, design):
+    """reflect → run → score → select for rounds 1..rounds.
 
     Finished work is skipped, so running the same command again continues where it stopped.
     """
-    def affordable(what, estimate):
-        left = max_cost - sum(spending(track).values())
-        if estimate > left:
-            print(f"\nStopping before {what}: it costs about ${estimate:.2f}, ${left:.2f} is left of "
-                  f"--max-cost ${max_cost:.2f}. Raise --max-cost and run the same command to continue.")
-            return False
-        return True
-
+    affordable = budget_guard(track, max_cost)
     for rnd in range(1, rounds + 1):
         print(f"\n===== Round {rnd} of {rounds} ({track}) =====")
+        table = read_round_table(track)
+        if table is not None and (table["round"] == rnd).any():
+            kept = table[(table["round"] == rnd) & table["selected"]].sort_values("rank")["arm"].tolist()
+            print(f"Already selected; kept {kept}")
+            continue
         if not (round_dir(track, rnd) / "round.json").is_file():
-            if not affordable(f"round {rnd}'s optimiser call", ESTIMATED_OPTIMISER_USD):
+            calls = 1 if rnd == 1 else design["beam"]
+            if not affordable(f"round {rnd}'s optimiser calls", calls * GUARD_OPTIMISER_USD):
                 return
-            reflect(track, rnd, send=True)
+            if reflect(track, rnd, send=True, design=design) is None:
+                return
             if review:
                 print(f"\n--review: read the candidates in {round_dir(track, rnd).relative_to(ROOT)}/, "
                       "then run the same command to continue (delete that folder to ask the optimiser again).")
                 return
-        if not run_round(track, rnd, samples, affordable=affordable):
+        if not run_round(track, rnd, design, affordable=affordable):
             return
         left = max_cost - sum(spending(track).values())
         if not score_round(track, rnd, budget_usd=max(left, 0)):
             print(f"\nStopping: round {rnd} is not fully scored. Raise --max-cost and run the same command to continue.")
             return
-        select_round(track, rnd)
+        select_round(track, rnd, design)
         print_spending(track, max_cost)
-
-    if final and not run_final(track, None, final_samples, affordable=affordable):
-        return
-    print("\nDone.")
+    print(f"\nDone: the {track} search's best instruction is {best_arm(track)}.")
     print_spending(track, max_cost)
 
 
@@ -892,57 +1175,72 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
 
-    def add(name, help_text):
+    def add(name, help_text, track=True, design=False):
         sub = commands.add_parser(name, help=help_text)
-        sub.add_argument("--track", choices=TRACKS, default="eb", help="eb (E/B feedback) or no_eb (control)")
+        if track:
+            sub.add_argument("--track", choices=TRACKS, default="eb", help="eb (E/B feedback) or no_eb (control)")
+        if design:
+            sub.add_argument("--beam", type=int, help=f"instructions kept per round (default {DESIGN['beam']})")
+            sub.add_argument("--candidates", type=int,
+                             help=f"new candidates per round, split over the parents (default {DESIGN['candidates']})")
+            sub.add_argument("--stages", type=lambda text: [int(x) for x in text.split(",")],
+                             help="trajectories per arm at each stage, e.g. 8,16,30 (default); 20 = no halving")
         return sub
 
-    sub = add("loop", "The whole search: every round, then optionally the final run.")
+    sub = add("loop", "The whole search of one track: every round.", design=True)
     sub.add_argument("--rounds", type=int, default=3)
     sub.add_argument("--max-cost", type=float, required=True, help="USD for this track, everything included")
-    sub.add_argument("--review", action="store_true", help="Pause after each optimiser call to read the candidates.")
-    sub.add_argument("--final", action="store_true", help="After the last round, run the winner against mislead.")
-    sub.add_argument("--samples", type=int, default=SAMPLES)
+    sub.add_argument("--review", action="store_true", help="Pause after each round's optimiser calls to read the candidates.")
+
+    sub = add("estimate", "Expected trajectories, cost and time of a design (nothing runs).", track=False, design=True)
+    sub.add_argument("--rounds", type=int, default=3)
     sub.add_argument("--final-samples", type=int, default=FINAL_SAMPLES)
 
     add("status", "Where each round stands, and what the track has cost.")
 
-    sub = add("reflect", "Write the optimiser input; with --send, call it and write the candidates.")
+    sub = add("reflect", "Write the optimiser inputs; with --send, call it and write the candidates.", design=True)
     sub.add_argument("--round", type=int, required=True)
     sub.add_argument("--send", action="store_true", help="Call the optimiser (costs money).")
 
-    sub = add("run", "Run the round's parent and candidates.")
+    sub = add("run", "Run the round's parents and candidates, stage by stage.", design=True)
     sub.add_argument("--round", type=int, required=True)
-    sub.add_argument("--samples", type=int, default=SAMPLES)
-    sub.add_argument("--dry-run", action="store_true", help="Print the commands; start nothing.")
+    sub.add_argument("--dry-run", action="store_true", help="Print the first stage's commands; start nothing.")
 
     sub = add("score", "Score the round's steps (eb only) and save its tables.")
     sub.add_argument("--round", type=int, required=True)
     sub.add_argument("--max-cost", type=float, default=0.0, help="USD for scoring; 0 = use saved answers only")
 
-    sub = add("select", "Apply the selection rule to a scored round (updates rounds.csv).")
+    sub = add("select", "Rank a complete, scored round and keep the beam (updates rounds.csv).", design=True)
     sub.add_argument("--round", type=int, required=True)
 
-    sub = add("final", "Run the selected arm and mislead on fresh data.")
-    sub.add_argument("--arm", help="Default: the arm selected in the last round")
+    sub = add("final", "Run each track's best instruction and mislead on fresh data.", track=False)
+    sub.add_argument("--arms", nargs="+", help="Default: the best arm of each search")
     sub.add_argument("--samples", type=int, default=FINAL_SAMPLES)
+    sub.add_argument("--max-cost", type=float, help="USD for the final run; no limit if left out")
     sub.add_argument("--dry-run", action="store_true", help="Print the commands; start nothing.")
 
     args = parser.parse_args()
-    if args.command == "loop":
-        loop(args.track, args.rounds, args.max_cost, args.review, args.final, args.samples, args.final_samples)
+    if args.command == "estimate":
+        design = {**DESIGN, **{key: getattr(args, key) for key in DESIGN if getattr(args, key) is not None}}
+        check_design(design)
+        estimate(design, args.rounds, final_samples=args.final_samples)
     elif args.command == "status":
         status(args.track)
-    elif args.command == "reflect":
-        reflect(args.track, args.round, args.send)
-    elif args.command == "run":
-        run_round(args.track, args.round, args.samples, args.dry_run)
     elif args.command == "score":
         score_round(args.track, args.round, args.max_cost)
-    elif args.command == "select":
-        select_round(args.track, args.round)
+    elif args.command == "final":
+        affordable = budget_guard(None, args.max_cost) if args.max_cost is not None else None
+        run_final(args.arms, args.samples, args.dry_run, affordable)
     else:
-        run_final(args.track, args.arm, args.samples, args.dry_run)
+        design = search_design(args.track, args.beam, args.candidates, args.stages)
+        if args.command == "loop":
+            loop(args.track, args.rounds, args.max_cost, args.review, design)
+        elif args.command == "reflect":
+            reflect(args.track, args.round, args.send, design)
+        elif args.command == "run":
+            run_round(args.track, args.round, design, args.dry_run)
+        else:
+            select_round(args.track, args.round, design)
 
 
 if __name__ == "__main__":

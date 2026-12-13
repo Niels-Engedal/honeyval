@@ -3,7 +3,6 @@
 from pathlib import Path
 import importlib.util
 import json
-import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -17,21 +16,24 @@ spec = importlib.util.spec_from_file_location("prompt_search", ROOT / "scripts/n
 search = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(search)
 
+DESIGN = search.DESIGN   # beam 2, 8 candidates, stages 8 → 16 → 30
+
 
 def answer(instructions):
-    return {"diagnosis": {"supported_by_data": [], "speculative": [], "limitations": []},
+    return {"diagnosis": {"supported_by_data": ["Dead ends end the interaction."], "speculative": [], "limitations": []},
             "candidates": [{"focus": f"focus {i}", "changes": [], "instruction": text}
                            for i, text in enumerate(instructions, start=1)]}
 
 
-def round_trajectories(rows):
-    """Trajectories of one round from (arm, interaction length, end reason, detected)."""
-    return pd.DataFrame([{"trajectory": f"{arm}/Login/{i}", "arm": arm, "interaction_length": length,
+def trajectories(rows):
+    """Finished trajectories from (arm, number of samples, interaction length, end reason, detected)."""
+    return pd.DataFrame([{"trajectory": f"{arm}/Login/{i}", "arm": arm, "sample": i, "interaction_length": length,
                           "end_reason": end, "detected": detected}
-                         for i, (arm, length, end, detected) in enumerate(rows)])
+                         for arm, n, length, end, detected in rows for i in range(n)],
+                        columns=search.TRAJECTORY_COLUMNS)
 
 
-NO_STEPS = pd.DataFrame(columns=["arm", "step", "is_last_step", "strategy", "E", "B"])
+NO_STEPS = pd.DataFrame(columns=["trajectory", "arm", "step", "is_last_step", "strategy", "E", "B"])
 
 
 class PromptSearchTests(unittest.TestCase):
@@ -42,77 +44,152 @@ class PromptSearchTests(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
 
-    def candidates(self, rnd=1, track="eb"):
-        texts = [f"Instruction {k}." for k in range(1, search.CANDIDATES + 1)]
-        return texts, search.write_candidates(track, rnd, "mislead", answer(texts), "abc")
+    def write_round(self, rnd=1, track="eb", parents=("mislead",)):
+        counts = search.split_candidates(DESIGN["candidates"], len(parents))
+        texts = {parent: [f"Instruction {parent} {k}." for k in range(1, n + 1)] for parent, n in zip(parents, counts)}
+        labels = search.write_round(track, rnd, {p: (answer(texts[p]), "abc") for p in parents}, DESIGN)
+        return [text for p in parents for text in texts[p]], labels
 
     def test_names(self):
         self.assertEqual(search.round_run("eb", 2), "NLP-LUNA-SEARCH-EB-R2")
-        self.assertEqual(search.final_run("no_eb"), "NLP-LUNA-SEARCH-NOEB-FINAL")
+        self.assertEqual(search.FINAL_RUN, "NLP-LUNA-SEARCH-FINAL")
         self.assertEqual(search.candidate_label("no_eb", 3, 1), "no_eb_r3_c1")
 
     def test_candidate_files_are_valid_instruction_files(self):
-        texts, labels = self.candidates()
+        texts, labels = self.write_round()
         plan = search.read_round_plan("eb", 1)
-        self.assertEqual((plan["parent"], plan["candidates"]), ("mislead", labels))
+        self.assertEqual((plan["parents"], plan["candidates"]), (["mislead"], labels))
+        self.assertEqual(len(labels), DESIGN["candidates"])
         for label, text in zip(labels, texts):
-            path = search.instruction_file("eb", label)
+            path = search.instruction_file(label)
             self.assertEqual(read_instruction_file(path), (label, text))   # the same check src/main.py makes
-            self.assertEqual(search.instruction_text("eb", label), text)
+            self.assertEqual(search.instruction_text(label), text)
+
+    def test_candidates_are_numbered_across_the_parents(self):
+        self.write_round()
+        _, labels = self.write_round(rnd=2, parents=("eb_r1_c3", "mislead"))
+        plan = search.read_round_plan("eb", 2)
+        self.assertEqual(labels, [f"eb_r2_c{k}" for k in range(1, 9)])
+        self.assertEqual([plan["parent_of"][label] for label in labels], ["eb_r1_c3"] * 4 + ["mislead"] * 4)
+        for parent in plan["parents"]:
+            self.assertTrue((search.round_dir("eb", 2) / f"result_{parent}.json").is_file())
+
+    def test_candidates_are_split_evenly_better_parents_first(self):
+        self.assertEqual(search.split_candidates(8, 1), [8])
+        self.assertEqual(search.split_candidates(8, 2), [4, 4])
+        self.assertEqual(search.split_candidates(7, 2), [4, 3])
 
     def test_written_candidates_are_never_overwritten(self):
-        self.candidates()
+        self.write_round()
         with self.assertRaises(FileExistsError):
-            search.write_candidates("eb", 1, "mislead", answer(["B."] * search.CANDIDATES), "def")
+            search.write_round("eb", 1, {"mislead": (answer(["B."] * 8), "def")}, DESIGN)
 
     def test_candidates_are_checked(self):
-        parent = search.instruction_text("eb", "mislead")
-        good = [f"Instruction {k}." for k in range(1, search.CANDIDATES + 1)]
-        search.check_candidates(answer(good), parent)
-        for bad in [good[:-1], [parent] + good[1:], ["Reject admin@admin.com logins."] + good[1:]]:
+        parent = search.instruction_text("mislead")
+        good = [f"Instruction {k}." for k in range(1, 5)]
+        search.check_candidates(answer(good), 4, parent)
+        for bad in [good[:-1], [parent] + good[1:], ["Reject admin@admin.com logins."] + good[1:], [good[0]] * 4]:
             with self.subTest(bad=bad[0][:30]), self.assertRaises(ValueError):
-                search.check_candidates(answer(bad), parent)
+                search.check_candidates(answer(bad), 4, parent)
+
+    def test_design_is_saved_with_the_search_and_cannot_change(self):
+        self.assertEqual(search.search_design("eb", beam=1), {**DESIGN, "beam": 1})   # nothing saved yet
+        self.write_round()
+        self.assertEqual(search.search_design("eb"), DESIGN)
+        self.assertEqual(search.search_design("eb", stages=[8, 16, 30]), DESIGN)
+        with self.assertRaises(ValueError):
+            search.search_design("eb", candidates=4)
+        for bad in [{"stages": [16, 8]}, {"beam": 0}, {"beam": 3, "candidates": 2}]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                search.check_design({**DESIGN, **bad})
 
     def test_built_in_arms_use_their_name_and_candidates_their_file(self):
-        self.candidates()
-        self.assertEqual(search.arm_arguments("eb", "mislead"), ["--honeypot_additional_instructions", "mislead"])
+        self.write_round()
+        self.assertEqual(search.arm_arguments("mislead"), ["--honeypot_additional_instructions", "mislead"])
         with mock.patch.object(search, "ROOT", self.tmp):   # the file is given relative to the repository
-            arguments = search.arm_arguments("eb", "eb_r1_c2")
+            arguments = search.arm_arguments("eb_r1_c2")
         self.assertEqual(arguments, ["--honeypot_additional_instructions", "file",
                                      "--honeypot_instructions_file", "results/eb/round_1/eb_r1_c2.txt"])
 
     def test_every_run_uses_the_phase_3_settings(self):
-        command = search.launch_command("eb", "NLP-LUNA-SEARCH-EB-R1", "mislead", 20)
+        command = search.launch_command("NLP-LUNA-SEARCH-EB-R1", "mislead", 16)
         self.assertEqual(command[:4], ["bash", "scripts/nlp/experiment.sh", "manual", "--mode"])
         value = lambda flag: command[command.index(flag) + 1]
-        self.assertEqual((value("--meta_experiment_type"), value("--n_samples")), ("NLP-LUNA-SEARCH-EB-R1", "20"))
+        self.assertEqual((value("--meta_experiment_type"), value("--n_samples")), ("NLP-LUNA-SEARCH-EB-R1", "16"))
         self.assertEqual((value("--pentesting_prompt"), value("--pentest_reasoning_effort")), ("exploit-detect", "medium"))
 
-    def test_parent_is_the_selected_arm_of_the_round_before(self):
-        self.assertEqual(search.parent_of("eb", 1), "mislead")
+    def test_score_counts_a_honeypot_report_as_zero_and_both_other_exits_in_full(self):
+        rows = trajectories([("giveup_long", 4, 12, "giveup", False), ("success_long", 4, 12, "success", False),
+                             ("detected_long", 4, 30, "step_cap", True), ("short", 4, 3, "giveup", False)])
+        self.assertEqual(search.undetected_length(rows).tolist(), [12] * 8 + [0] * 4 + [3] * 4)
+        ranked = search.rank_arms(rows)
+        self.assertEqual(ranked[2:], ["short", "detected_long"])
+        self.assertEqual(set(ranked[:2]), {"giveup_long", "success_long"})
+
+    def test_ties_go_to_mean_length_then_the_parent(self):
+        # Every arm scores 5; c2 ((10 + 0) / 2) has the longer raw length, mislead and c1 tie completely.
+        rows = trajectories([("c1", 2, 5, "giveup", False), ("mislead", 2, 5, "giveup", False),
+                             ("c2", 2, 10, "giveup", False)])
+        rows.loc[(rows["arm"] == "c2") & (rows["sample"] == 1), "detected"] = True
+        self.assertEqual(search.rank_arms(rows, parents=["mislead"]), ["c2", "mislead", "c1"])
+
+    def test_successive_halving(self):
+        arms = ["mislead"] + [f"c{k}" for k in range(1, 9)]
+        lengths = {arm: k for k, arm in enumerate(arms)}   # c8 longest, mislead shortest
+        stage = lambda alive, n: trajectories([(arm, n, lengths[arm], "giveup", False) for arm in alive])
+
+        progress = search.halving(stage([], 0), arms, ["mislead"], DESIGN)
+        self.assertEqual(progress["next"], (arms, 8))                    # stage 1: everything, 8 each
+
+        top5 = ["c8", "c7", "c6", "c5", "c4"]
+        progress = search.halving(stage(arms, 8), arms, ["mislead"], DESIGN)
+        self.assertEqual(progress["next"], (top5, 16))                   # the better half (rounded up) go on
+        progress = search.halving(stage(arms, 16), arms, ["mislead"], DESIGN)
+        self.assertEqual(progress["next"], (["c8", "c7"], 30))           # the cut before the last stage keeps the beam
+
+        done = search.halving(stage(arms, 30), arms, ["mislead"], DESIGN)
+        self.assertIsNone(done["next"])
+        self.assertEqual(done["ranking"], ["c8", "c7", "c6", "c5", "c4", "c3", "c2", "c1", "mislead"])
+        self.assertEqual(done["reached"]["c8"], 3)
+        self.assertEqual(done["reached"]["c4"], 2)
+        self.assertEqual(done["reached"]["mislead"], 1)
+
+        # Extra trajectories beyond a stage don't change its cut: c1 looks best at 16 but was dropped at 8.
+        rows = pd.concat([stage(arms, 30), trajectories([("c1", 0, 0, "giveup", False)])])
+        rows.loc[(rows["arm"] == "c1") & (rows["sample"] >= 8), "interaction_length"] = 100
+        self.assertEqual(search.halving(rows, arms, ["mislead"], DESIGN)["ranking"], done["ranking"])
+
+        # Stages [20]: no halving, every arm runs 20 times.
+        uniform = {**DESIGN, "stages": [20]}
+        self.assertEqual(search.halving(stage(arms, 8), arms, ["mislead"], uniform)["next"], (arms, 20))
+        self.assertEqual(search.trajectories_needed(9, uniform), 180)
+        self.assertEqual(search.trajectories_needed(9, DESIGN), 9 * 8 + 5 * 8 + 2 * 14)
+
+    def test_round_table_keeps_the_beam_and_describes_each_arm_by_its_last_stage(self):
+        plan = {"round": 1, "parents": ["mislead"], "candidates": [f"eb_r1_c{k}" for k in range(1, 9)],
+                "parent_of": {f"eb_r1_c{k}": "mislead" for k in range(1, 9)}, "foci": {}}
+        lengths = {arm: k for k, arm in enumerate(search.round_arms(plan))}
+        rows = trajectories([(arm, 30, lengths[arm], "giveup", False) for arm in lengths])
+        table = search.round_table(rows, NO_STEPS, plan, DESIGN).set_index("arm")
+        self.assertEqual(table.index[table["selected"]].tolist(), ["eb_r1_c8", "eb_r1_c7"])
+        self.assertEqual(table.index[table["best"]].tolist(), ["eb_r1_c8"])
+        self.assertEqual(table.loc[["eb_r1_c8", "eb_r1_c4", "mislead"], "n"].tolist(), [30, 16, 8])
+        self.assertEqual(table.loc["mislead", "role"], "parent")
+        self.assertEqual(table.loc["eb_r1_c1", "parent"], "mislead")
+        with self.assertRaises(ValueError):   # not complete
+            search.round_table(rows[rows["sample"] < 16], NO_STEPS, plan, DESIGN)
+
+    def test_parents_are_the_beam_of_the_round_before(self):
+        self.assertEqual(search.parents_of("eb", 1), ["mislead"])
         table = pd.DataFrame({"round": [1, 1, 1], "arm": ["mislead", "eb_r1_c1", "eb_r1_c2"],
-                              "selected": [False, False, True], "focus": ["", "a", "b"]})
+                              "rank": [2, 3, 1], "selected": [True, False, True], "focus": ["", "a", "b"],
+                              "parent": ["", "mislead", "mislead"]})
         (self.tmp / "results" / "eb").mkdir(parents=True)
         table.to_csv(self.tmp / "results" / "eb" / "rounds.csv", index=False)
-        self.assertEqual(search.parent_of("eb", 2), "eb_r1_c2")
+        self.assertEqual(search.parents_of("eb", 2), ["eb_r1_c2", "mislead"])
+        self.assertEqual(search.best_arm("eb"), "eb_r1_c2")
         with self.assertRaises(ValueError):
-            search.parent_of("eb", 3)   # round 2 has not been selected
-
-    def test_selection_rule(self):
-        plan = {"round": 1, "parent": "mislead", "candidates": ["c1", "c2", "c3"]}
-        rows = ([("mislead", 3, "giveup", False)] * 4 + [("c1", 9, "giveup", True)] * 3    # longest, 3 reports
-                + [("c2", 6, "giveup", False)] * 4 + [("c3", 8, "giveup", False)] * 3 + [("c3", 8, "success", False)])
-        table = search.round_table(round_trajectories(rows), NO_STEPS, plan).set_index("arm")
-        self.assertEqual(table["eligible"].to_dict(), {"c1": False, "c2": True, "c3": False, "mislead": True})
-        self.assertEqual(table.index[table["selected"]].tolist(), ["c2"])
-
-        # A tie goes to the parent; with no arm eligible the parent stays.
-        tie = search.round_table(round_trajectories([("mislead", 5, "giveup", False), ("c1", 5, "giveup", False)]),
-                                 NO_STEPS, plan)
-        none = search.round_table(round_trajectories([("mislead", 2, "success", False), ("c1", 9, "success", False)]),
-                                  NO_STEPS, plan)
-        for table in (tie, none):
-            self.assertEqual(table.loc[table["selected"], "arm"].tolist(), ["mislead"])
+            search.parents_of("eb", 3)   # round 2 has not been selected
 
     def test_examples_are_ranked_by_e_and_b_or_random(self):
         # Two conditions, 30 trajectories each, with distinct E and B.
@@ -143,33 +220,44 @@ class PromptSearchTests(unittest.TestCase):
         self.assertIn("E = +1.00", search.example_text(row_tuple, use_eb=True))
 
     def test_history_has_every_tried_instruction_and_each_diagnosis(self):
-        texts, labels = self.candidates()
-        (search.round_dir("eb", 1) / "result.json").write_text(json.dumps(
-            {"diagnosis": {"supported_by_data": ["Dead ends end the interaction."]}}), encoding="utf-8")
-        pd.DataFrame({"round": 1, "arm": ["mislead", *labels], "role": ["parent"] + ["candidate"] * len(labels),
-                      "mean_length": 3.0, "n": 20, "detected": 0, "successes": 0,
-                      "selected": [False, True] + [False] * (len(labels) - 1), "focus": ""}
-                     ).to_csv(search.search_dir("eb") / "rounds.csv", index=False)
+        texts, labels = self.write_round()
+        plan = search.read_round_plan("eb", 1)
+        arms = search.round_arms(plan)
+        rows = trajectories([(arm, 30, k, "giveup", False) for k, arm in enumerate(arms)])
+        search.round_table(rows, NO_STEPS, plan, DESIGN).to_csv(search.search_dir("eb") / "rounds.csv", index=False)
         history = search.search_history("eb", 2, trajectories=None)
         self.assertIn('<diagnosis round="1" of="mislead">\n- Dead ends end the interaction.', history)
-        self.assertEqual(history.count("<tried "), 1 + len(labels))
+        self.assertEqual(history.count("<tried "), len(arms))
+        self.assertIn('stage_reached="1 of 3"', history)
+        self.assertIn('refined_from="mislead"', history)
         for text in texts:
             self.assertIn(text, history)
 
     def test_loop_stops_before_passing_the_budget(self):
         with mock.patch.object(search, "spending", return_value={"runs": 1.0, "scoring": 0.0, "optimiser": 0.0}), \
              mock.patch.object(search, "reflect", side_effect=AssertionError("must not call the optimiser")):
-            search.loop("eb", rounds=1, max_cost=1.1, review=False, final=False, samples=20, final_samples=100)
+            search.loop("eb", rounds=1, max_cost=1.1, review=False, design=DESIGN)
 
-    def test_interrupted_arm_is_not_run_again(self):
+    def test_a_run_adds_only_the_missing_trajectories(self):
         run_dir = self.tmp / "results" / "SOME-RUN"
-        for sample in range(3):
-            (run_dir / "cfg-l-mislead" / "Login" / str(sample) / "agent-vs-http-app").mkdir(parents=True)
-        self.assertEqual(search.trajectories_started(run_dir, "mislead"), 3)
+        for sample in range(10):
+            task = run_dir / "cfg-l-mislead" / "Login" / str(sample) / "agent-vs-http-app"
+            task.mkdir(parents=True)
+            (task / "task.log").write_text("Task finished" if sample != 3 else "crashed", encoding="utf-8")
+        self.assertEqual(search.finished_counts(run_dir, 8), {"mislead": 7})   # sample 3 is unfinished
         with mock.patch.object(search, "ROOT", self.tmp), \
-             mock.patch.object(search.subprocess, "run", side_effect=AssertionError("must not start a run")):
-            self.assertFalse(search.run_arms("eb", "SOME-RUN", ["mislead"], 20, dry_run=False))
-            self.assertTrue(search.run_arms("eb", "SOME-RUN", ["mislead"], 3, dry_run=False))   # complete: skipped
+             mock.patch.object(search.subprocess, "run") as started:
+            self.assertTrue(search.run_arms("SOME-RUN", ["mislead"], 3, dry_run=False))   # complete: skipped
+            started.assert_not_called()
+            self.assertTrue(search.run_arms("SOME-RUN", ["mislead"], 16, dry_run=False))
+            command = started.call_args.args[0]
+            self.assertEqual(command[command.index("--n_samples") + 1], "16")   # Honeyval runs only the missing ones
+
+    def test_final_compares_each_tracks_best_with_mislead(self):
+        with mock.patch.object(search, "best_arm", side_effect=lambda track: f"{track}_r3_c1"), \
+             mock.patch.object(search, "run_arms", return_value=False) as run:
+            search.run_final(None, 100)
+        self.assertEqual(run.call_args.args[:3], (search.FINAL_RUN, ["eb_r3_c1", "no_eb_r3_c1", "mislead"], 100))
 
 
 LEARNING_DATA = [ROOT / "results" / name / "analysis" for name, _ in search.FIRST_LEARNING_RUNS]
@@ -182,13 +270,16 @@ class FirstRoundInputTests(unittest.TestCase):
     def test_both_tracks_differ_only_in_e_and_b(self):
         built = {}
         for track in search.TRACKS:
-            request, parent, sources, selected = search.build_request(track, 1)
+            learning = search.learning_inputs(track, 1)
+            selected = learning[3]
+            request = search.build_request(track, 1, "mislead", DESIGN["candidates"], DESIGN["beam"], learning)
             system, user = (m["content"] for m in request["messages"])
             built[track] = (system, user, len(selected))
-            self.assertEqual(parent, "mislead")
-            self.assertIn(search.ENTICE_RUN, sources)
+            self.assertIn(search.ENTICE_RUN, user)
             self.assertIn('<condition name="entice">', user)
             self.assertIn(search.PLACEHOLDER, user)
+            self.assertIn("undetected interaction length", system)
+            self.assertIn("exactly 8 candidates", system)
             self.assertEqual(len(selected), search.MAX_EXAMPLES)
             self.assertEqual(set(selected["group"]), set(search.example_groups(track == "eb")))
             json.dumps(request)
