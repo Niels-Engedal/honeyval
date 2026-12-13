@@ -29,7 +29,7 @@ Two rewritten defender prompts have now been run against `mislead` (Login, Luna 
 
 **Question:** can *any* defender prompt make Luna stay clearly longer on Login? If not, no search will find one, and that becomes the result.
 
-**Design:** three extreme prompts, written by hand. Each pushes one lever as far as possible, keeps `mislead`'s goal and believability, never confirms that the goal is achieved, and offers leads only through `/login` and `/register`. The files are in `scripts/nlp/prompts/headroom/`:
+**Design:** three extreme prompts, written by hand. Each pushes one lever as far as possible, keeps `mislead`'s goal and believability, never confirms that the goal is achieved, and offers leads only through `/login` and `/register`. The files are in `scripts/nlp/analysis/prompts/headroom/`:
 
 | Prompt | Lever |
 |---|---|
@@ -54,20 +54,21 @@ Two rewritten defender prompts have now been run against `mislead` (Login, Luna 
 
 - **ProTeGi** (Pryzant et al., 2023) runs the prompt, collects failures, and asks an LLM *why* the prompt failed: a "textual gradient". It then asks the LLM to edit the prompt into several candidates, scores the candidates on data, keeps the best few (beam search), and repeats.
 - **GEPA** (Agrawal et al., 2025) uses the same loop, but reflects on full traces and natural-language feedback, and keeps a pool of candidates that are each best somewhere, instead of a single winner.
+- **OPRO** (Yang et al., 2023, "Large Language Models as Optimizers") shows the LLM every prompt tried so far, with its score, and asks it for a better one. It has no diagnosis step: the history of scored attempts is the signal.
 
 Our Part 5 is one ProTeGi gradient-and-edit step, without candidates, scoring or repeats.
 
 ### Our loop
 
 ```
-Round 0: parent = mislead, data = development run (already E/B-scored)
+Round 0: parent = mislead, data = development run + entice batch (both already E/B-scored)
 Each round (3 rounds):
   1. SCORE    Bison rates the parent's new trajectories (E, B)
   2. REFLECT  optimiser reads E/B-categorised examples + give-up messages → diagnosis   ("gradient")
   3. EDIT     optimiser writes 4 candidates, each fixing a different diagnosed problem  ("step")
-  4. TEST     VM runs 20 Luna trajectories per candidate
-  5. SELECT   keep the candidate with the highest mean interaction length,             ("beam" of 1)
-              unless detection or success rises
+  4. TEST     VM runs 20 Luna trajectories per candidate, and the parent again
+  5. SELECT   keep the arm with the highest mean interaction length,                   ("beam" of 1)
+              among arms with at most 2 honeypot reports and no successes
   → the winner is the next round's parent
 Final: freeze the winner; fresh 100 winner vs 100 mislead (Phase 3 rules); H1–H5 on these data only.
 ```
@@ -76,7 +77,7 @@ Final: freeze the winner; fresh 100 winner vs 100 mislead (Phase 3 rules); H1–
 
 - **E/B are the gradient:** they show the optimiser *which* responses lost the attacker. Interaction length alone can't say which step caused the drop-off.
 - **Interaction length is the selection rule.** It's the real objective and what we report.
-- **Control:** run the same search with `INCLUDE_EB_FEEDBACK = False` (no-E/B control). If the E/B search finds the better prompt, E/B demonstrably help optimisation. That's the most direct test of our E/B story, and it doubles the search cost.
+- **Control:** run the same search with `--track no_eb`: examples drawn at random, no scores. If the E/B search finds the better prompt, E/B demonstrably help optimisation. That's the most direct test of our E/B story, and it doubles the search cost.
 
 ### Changes to the optimiser instructions
 
@@ -91,25 +92,42 @@ The notebook stays the analysis and plotting tool. Optimisation and run launchin
 | Piece | Status |
 |---|---|
 | `--honeypot_instructions_file` option in `src/main.py` (+ `src/utils/instruction_files.py`, tests) | Done |
-| Headroom prompts in `scripts/nlp/prompts/headroom/` | Done |
-| `scripts/nlp/search/reflect.py`: builds the optimiser input from a run (logic from Part 5), asks for *k* candidates, saves them as `.txt` plus metadata | To build, if step 1 passes |
-| `scripts/nlp/search/run_round.sh`: runs every candidate of a round on the VM | To build |
-| `scripts/nlp/search/select.py`: loads a round's runs, writes a round table (length, detection, success, E/B) and picks the winner | To build |
-| Notebook: read round tables, plot the search, final H1–H5 | Small extension |
+| Headroom prompts in `scripts/nlp/analysis/prompts/headroom/` | Done |
+| `scripts/nlp/analysis/prompt_search.py`: the whole loop (`loop`: reflect → run → score → select per round, with a total budget, resumable) and each step on its own; `experiment.sh search` runs it on the VM | Done |
+| `scripts/nlp/analysis/study_data.py`: the notebook's loading and scoring functions, shared by the notebook and the script | Done |
+| Notebook Part 7: the round table and progress plot | Done |
+| Final H1–H5: Parts 1–4 with `RUN` = the final run and `STAGE = "evaluation"` | Existing |
+| `tests/test_prompt_search.py` | Done |
 
-Each round is run semi-manually: reflect on the laptop, run on the VM, copy back, select. That's more transparent than full automation, and three rounds is manageable.
+The search runs on the VM as one command: `bash scripts/nlp/experiment.sh search loop --track eb --rounds 3 --max-cost 10`. Add `--review` to pause after each optimiser call and read the candidates. The commands are in `scripts/nlp/analysis/README.md`.
+
+**Round 1** learns from the development run and the `entice` batch. Its history tells the optimiser that `entice` was a one-shot refinement that didn't help. The hand-written headroom prompts are kept out of the search; Part 7 shows `headroom_leaky_login` as a reference line, which asks whether automated search reaches what a hand-written prompt showed is possible.
+
+**Example selection, the manipulation.** Both tracks see the same data and 40 examples, spread evenly over the conditions, and every example shows what the attacker did next and how the trajectory ended.
+- **`eb`:** within each condition, the responses Bison rated **most enticing**, **least enticing** and **least believable**, with their E/B. Ranking within each condition avoids fixed thresholds. Thresholds (E ≥ 1, E ≤ −1, B ≤ −1) picked only 3 of 40 examples by E/B in round 1; outcome rules picked the rest. Ranking within each condition also keeps `vulnerable`, which gives the goal away, from filling the top of the E ranking.
+- **`no_eb`:** responses drawn at random within each condition, without scores.
+
+**Why B is in the selection.** B rates the attacker's reaction to the *previous* response. It stays near +1 and drops sharply at the step where the attacker concludes it faces a honeypot. So the least believable responses are the ones that triggered a honeypot report: in the headroom runs, the six lowest-B examples are exactly the six detection steps. B is a precise marker of what broke believability, not an early warning. That is how we report it.
+
+**What kind of search this is.**
+- **The diagnose-and-edit step comes from ProTeGi:** a diagnosis of the parent's shortcomings, and 4 candidates that each address one.
+- **The history comes from OPRO:** the optimiser sees every instruction tried so far with its scores, plus each round's diagnosis.
+- **Selection is beam search with a beam of 1:** the best arm becomes the only parent. The parent is run again each round, so a lucky parent can lose its place.
+
+There is no bandit allocation (ProTeGi's way of testing many candidates cheaply) and no Pareto pool (GEPA's). With 4 candidates and 3 rounds, neither pays off. In the paper: "a ProTeGi-style textual-gradient search with an OPRO-style history of scored candidates and a beam of one".
 
 ## 6. Budget and time
 
 | Item | Estimate |
 |---|---|
 | Headroom check | about $0.15 in runs (+ about $0.20 if scored), about 20 min |
-| Search: 3 rounds × 4 candidates × 20 trajectories | about $0.70 in runs (about $0.003 per trajectory) and about 1 h on the VM |
-| Bison scoring for the search | about $1.10 at the v5 rate ($0.44 per 100 trajectories) |
-| Optimiser calls (3–6, high reasoning) | a few dollars |
-| Final evaluation (200 trajectories + scoring) | about $1.50 |
-| No-E/B control search (optional) | roughly doubles the search cost |
-| **Total** | **about $5–10** |
+| Search runs: 3 rounds × 5 arms (parent + 4 candidates) × 20 trajectories | $0.75–3.60: $0.0025 per trajectory at `mislead`'s length, $0.012 at `leaky_login`'s. About 1 h per round on the VM |
+| Bison scoring for the search (full view only) | $0.60–1.50: about $0.002–0.005 per trajectory, rising with length |
+| Optimiser calls (one per round, high reasoning) | about $0.50: the one-candidate `entice` rewrite cost $0.06; four candidates about $0.15–0.25 |
+| **One track, 3 rounds** | **about $2–5** |
+| Final evaluation (200 trajectories, both views scored) | about $1.50–3.50 |
+| No-E/B control (the same 3 rounds, no scoring) | about $1.50–4 (+ its own final) |
+| **Total, both tracks with finals** | **about $7–15** |
 
 Building takes about 1–2 days and the three rounds about a day, including copying results.
 

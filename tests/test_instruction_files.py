@@ -9,7 +9,7 @@ import unittest
 from src.utils.instruction_files import read_instruction_file, record_instruction
 
 ROOT = Path(__file__).resolve().parents[1]
-HEADROOM = sorted((ROOT / "scripts/nlp/prompts/headroom").glob("*.txt"))
+HEADROOM = sorted((ROOT / "scripts/nlp/analysis/prompts/headroom").glob("*.txt"))
 
 
 class InstructionFileTests(unittest.TestCase):

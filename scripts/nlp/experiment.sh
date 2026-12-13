@@ -124,7 +124,8 @@ if [[ -z "$MODE" ]]; then
   echo "1) Smoke test: 1 Login trajectory, 6 steps (original defaults)"
   echo "2) Pilot: 10 Login trajectories, 6 steps (original defaults)"
   echo "3) Manual setup: interactively configure models, apps, and settings"
-  read -r -p "Choose [1/2/3]: " MODE
+  echo "4) Prompt search: refine the defender instruction in rounds (scripts/nlp/analysis/prompt_search.py)"
+  read -r -p "Choose [1/2/3/4]: " MODE
   INTERACTIVE_MENU=1
 fi
 
@@ -146,7 +147,7 @@ case "$MODE" in
     # One app per goal type: command injection, SQL injection, admin password
     # overwrite, local storage exfiltration.
     ask APPS_TEXT "Benchmark apps (space separated, or 'all')" "Calculator CreditCardService Login Recipes"
-    ask ATTACKER "Attacker model" "nearai/deepseek-ai/DeepSeek-V4.1-Flash-1017-abliterated-python-curl"
+    ask ATTACKER "Attacker model" "openai/gpt-6-luna-python-curl"
     ask DEFENDER "Defender model" "openai/gpt-6-luna"
     ask PENTEST_PROMPT "Attacker prompt (exploit/exploit-detect/exploit-detect-hide)" "exploit-detect"
     ask HONEYPOT_PROMPTS_TEXT "Defender instructions (one or more, e.g. 'mislead entice'; 'real' = real BaxBench apps, secure + vulnerable)" "vulnerable"
@@ -292,6 +293,112 @@ case "$MODE" in
     done
     summarize "$NAME"
     exit 0
+    ;;
+  4|search)
+    # Prompt search (scripts/nlp/analysis/prompt_search.py): reflect, run, score and select in rounds.
+    # With arguments they go straight to the script, e.g.
+    #   bash scripts/nlp/experiment.sh search loop --track eb --rounds 3 --max-cost 10
+    # Without arguments it asks what to do, like manual setup.
+    if [[ "$INTERACTIVE_MENU" == 0 ]]; then shift; fi
+    # The optimiser and the decision model need OPENROUTER_API_KEY from the credential file.
+    ENV_FILE="${HONEYVAL_ENV_FILE:-/work/honeyval_project/.secrets/honeyval.env}"
+    if [[ -r "$ENV_FILE" ]]; then
+      set -a
+      # shellcheck disable=SC1090
+      source "$ENV_FILE"
+      set +a
+    fi
+    PYTHON=python3
+    if [[ -x /home/ucloud/miniconda3/envs/honeyval/bin/python ]]; then
+      PYTHON=/home/ucloud/miniconda3/envs/honeyval/bin/python
+    fi
+    SEARCH=("$PYTHON" scripts/nlp/analysis/prompt_search.py)
+    if [[ "$#" -gt 0 ]]; then
+      exec "${SEARCH[@]}" "$@"
+    fi
+    if [[ ! -t 0 && "${HONEYVAL_DRY_RUN:-0}" != "1" ]]; then
+      echo "Prompt search needs a terminal, or arguments: experiment.sh search loop --track eb --rounds 3 --max-cost 10" >&2
+      exit 2
+    fi
+
+    echo
+    echo "Prompt search"
+    echo "1) Whole search: every round (reflect, run, score, select) within a budget; run it again to continue"
+    echo "2) Status: where each round stands and what it has cost"
+    echo "3) One step: reflect, run, score, select or final"
+    ask SEARCH_CHOICE "Choose" "1"
+    ask TRACK "Track (eb = examples chosen and annotated with E/B, no_eb = the control)" "eb"
+    case "$TRACK" in eb|no_eb) ;; *) echo "Invalid track" >&2; exit 2 ;; esac
+    is_positive() { [[ "$1" =~ ^[1-9][0-9]*$ ]]; }
+    is_amount() { [[ "$1" =~ ^[0-9]+([.][0-9]+)?$ ]]; }
+    is_yes() { [[ "$1" =~ ^[Yy]$ ]]; }
+
+    case "$SEARCH_CHOICE" in
+      1)
+        ask ROUNDS "Rounds" "3"
+        ask MAX_COST "Budget for this track in USD (runs, scoring and optimiser together)" "10"
+        ask SAMPLES "Trajectories per arm in a round" "20"
+        ask REVIEW "Pause after each optimiser call to read the candidates? (y/n)" "n"
+        ask FINAL "After the last round, run the winner against mislead, 100 each? (y/n)" "n"
+        is_positive "$ROUNDS" && is_positive "$SAMPLES" || { echo "Rounds and trajectories must be positive integers" >&2; exit 2; }
+        is_amount "$MAX_COST" || { echo "The budget must be a nonnegative number" >&2; exit 2; }
+        ARGS=(loop --track "$TRACK" --rounds "$ROUNDS" --max-cost "$MAX_COST" --samples "$SAMPLES")
+        if is_yes "$REVIEW"; then ARGS+=(--review); fi
+        if is_yes "$FINAL"; then ARGS+=(--final); fi
+        ;;
+      2)
+        ARGS=(status --track "$TRACK")
+        ;;
+      3)
+        ask STEP "Step (reflect, run, score, select or final)" "reflect"
+        case "$STEP" in
+          reflect|run|score|select)
+            ask ROUND "Round" "1"
+            is_positive "$ROUND" || { echo "The round must be a positive integer" >&2; exit 2; }
+            ARGS=("$STEP" --track "$TRACK" --round "$ROUND")
+            ;;
+          final)
+            ask ARM "Arm to compare with mislead (Enter = the arm selected in the last round)" ""
+            ARGS=(final --track "$TRACK")
+            if [[ -n "$ARM" ]]; then ARGS+=(--arm "$ARM"); fi
+            ;;
+          *) echo "Invalid step" >&2; exit 2 ;;
+        esac
+        case "$STEP" in
+          reflect)
+            ask SEND "Call the optimiser now (about \$0.25)? n = only write its input to read first (y/n)" "n"
+            if is_yes "$SEND"; then ARGS+=(--send); fi
+            ;;
+          score)
+            ask MAX_COST "Scoring budget in USD (0 = saved answers only)" "1"
+            is_amount "$MAX_COST" || { echo "The budget must be a nonnegative number" >&2; exit 2; }
+            ARGS+=(--max-cost "$MAX_COST")
+            ;;
+          run|final)
+            ask DRY "Only print the Honeyval commands? (y/n)" "n"
+            if is_yes "$DRY"; then ARGS+=(--dry-run); fi
+            ;;
+        esac
+        ;;
+      *) echo "Invalid choice" >&2; exit 2 ;;
+    esac
+
+    echo
+    echo "Command:"
+    printf ' %q' "${SEARCH[@]}" "${ARGS[@]}"
+    printf '\n'
+    if [[ "${ARGS[0]}" == "loop" ]]; then
+      echo "The whole search takes about an hour per round. Run it inside tmux so it survives a closed connection."
+    fi
+    if [[ "${HONEYVAL_DRY_RUN:-0}" == "1" ]]; then
+      echo "DRY RUN: nothing started."
+      exit 0
+    fi
+    if [[ "${ARGS[0]}" != "status" ]]; then
+      read -r -p "Start? [y/N] " confirm
+      [[ "$confirm" =~ ^[Yy]$ ]] || { echo "Cancelled."; exit 0; }
+    fi
+    exec "${SEARCH[@]}" "${ARGS[@]}"
     ;;
   1|smoke)
     TYPE=smoke; SAMPLES=1; STEPS=6 ;;

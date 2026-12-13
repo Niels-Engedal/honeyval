@@ -47,6 +47,19 @@ honeyval_setup() {
   set +a
   [[ -n "${OPENAI_API_KEY:-}" ]] || { echo "OPENAI_API_KEY missing in $env_file" >&2; return 1; }
 
+  # The decision model (Bison) and the prompt search's optimiser go through OpenRouter.
+  if [[ -z "${OPENROUTER_API_KEY:-}" ]]; then
+    read -r -s -p "OpenRouter API key for scoring and the prompt search (stored privately; Enter to skip): " key
+    echo
+    if [[ -n "$key" ]]; then
+      (umask 077; printf 'OPENROUTER_API_KEY=%q\n' "$key" >> "$env_file") || return 1
+      export OPENROUTER_API_KEY="$key"
+    else
+      echo "No OpenRouter key: Honeyval runs work, scoring and 'experiment.sh search' don't." >&2
+    fi
+    unset key
+  fi
+
   cd "$root" || return 1
   if ! docker info >/dev/null 2>&1; then
     echo "Docker is not accessible in this terminal. Check the Docker service and group membership." >&2
@@ -71,7 +84,9 @@ PY
   fi
 
   echo "Ready: $(pwd)"
-  echo "Conda: ${CONDA_DEFAULT_ENV:-unknown}; OpenAI API key: loaded (not displayed)"
+  local openrouter_status="missing"
+  [[ -n "${OPENROUTER_API_KEY:-}" ]] && openrouter_status="loaded (not displayed)"
+  echo "Conda: ${CONDA_DEFAULT_ENV:-unknown}; OpenAI API key: loaded (not displayed); OpenRouter API key: $openrouter_status"
   echo "Start a guided experiment: bash scripts/nlp/experiment.sh"
 }
 
