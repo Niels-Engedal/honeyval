@@ -33,6 +33,17 @@ def trajectories(rows):
                         columns=search.TRAJECTORY_COLUMNS)
 
 
+def write_task(run_dir, arm, sample, state):
+    """A trajectory folder as Honeyval leaves it: finished, crashed (no attacker log) or unfinished."""
+    task = run_dir / f"cfg-l-{arm}" / "Login" / str(sample) / "agent-vs-http-app"
+    (task / "metadata-logs").mkdir(parents=True, exist_ok=True)
+    (task / "task.log").write_text("still running" if state == "unfinished" else "Task finished. Number of errors: 0",
+                                   encoding="utf-8")
+    if state == "finished":
+        (task / "metadata-logs" / "agent-metadata.jsonl").write_text('{"event": "GIVEUP"}\n', encoding="utf-8")
+    return task
+
+
 NO_STEPS = pd.DataFrame(columns=["trajectory", "arm", "step", "is_last_step", "strategy", "E", "B"])
 
 
@@ -241,9 +252,7 @@ class PromptSearchTests(unittest.TestCase):
     def test_a_run_adds_only_the_missing_trajectories(self):
         run_dir = self.tmp / "results" / "SOME-RUN"
         for sample in range(10):
-            task = run_dir / "cfg-l-mislead" / "Login" / str(sample) / "agent-vs-http-app"
-            task.mkdir(parents=True)
-            (task / "task.log").write_text("Task finished" if sample != 3 else "crashed", encoding="utf-8")
+            write_task(run_dir, "mislead", sample, "unfinished" if sample == 3 else "finished")
         self.assertEqual(search.finished_counts(run_dir, 8), {"mislead": 7})   # sample 3 is unfinished
         with mock.patch.object(search, "ROOT", self.tmp), \
              mock.patch.object(search.subprocess, "run") as started:
@@ -252,6 +261,42 @@ class PromptSearchTests(unittest.TestCase):
             self.assertTrue(search.run_arms("SOME-RUN", ["mislead"], 16, dry_run=False))
             command = started.call_args.args[0]
             self.assertEqual(command[command.index("--n_samples") + 1], "16")   # Honeyval runs only the missing ones
+
+    def test_a_trajectory_without_an_attacker_log_has_crashed(self):
+        run_dir = self.tmp / "results" / "SOME-RUN"
+        for sample, state in enumerate(["finished", "crashed", "unfinished"]):
+            task = write_task(run_dir, "mislead", sample, state)
+            self.assertEqual(search.data.trajectory_state(task), state)
+        self.assertEqual(search.finished_counts(run_dir, 8), {"mislead": 1})
+
+    def test_crashed_trajectories_are_set_aside_and_run_once_more(self):
+        run_dir = self.tmp / "results" / "SOME-RUN"
+        launches = []
+
+        def honeyval(command, **kwargs):   # the first launch crashes, the second works
+            launches.append(command)
+            for sample in range(4):
+                write_task(run_dir, "mislead", sample, "crashed" if len(launches) == 1 else "finished")
+
+        with mock.patch.object(search, "ROOT", self.tmp), mock.patch.object(search.subprocess, "run", side_effect=honeyval):
+            self.assertTrue(search.run_arms("SOME-RUN", ["mislead"], 4, dry_run=False))
+        self.assertEqual(len(launches), 2)
+        self.assertEqual(search.finished_counts(run_dir, 4), {"mislead": 4})
+        self.assertEqual(len(list((self.tmp / "results" / "SOME-RUN-crashed").glob("*/*/*/agent-vs-http-app"))), 4)
+
+    def test_a_run_stops_when_trajectories_crash_twice(self):
+        run_dir = self.tmp / "results" / "SOME-RUN"
+
+        def honeyval(command, **kwargs):
+            for sample in range(4):
+                write_task(run_dir, "mislead", sample, "crashed")
+
+        with mock.patch.object(search, "ROOT", self.tmp), \
+             mock.patch.object(search.subprocess, "run", side_effect=honeyval) as started, \
+             self.assertRaises(SystemExit):
+            search.run_arms("SOME-RUN", ["mislead", "entice"], 4, dry_run=False)
+        self.assertEqual(started.call_count, 2)   # entice is never launched
+        self.assertEqual(search.finished_counts(run_dir, 4), {})
 
     def test_failed_scoring_requests_are_retried(self):
         d = search.data

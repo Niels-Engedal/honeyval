@@ -942,14 +942,33 @@ def launch_command(experiment, arm, samples):
 
 
 def finished_counts(run_dir, samples):
-    """How many of each arm's first `samples` trajectories have finished in a run."""
+    """How many of each arm's first `samples` trajectories have finished in a run (crashed ones don't count)."""
     counts = {}
     for task in run_dir.glob("*/*/*/agent-vs-http-app"):
         arm, sample = task.parents[2].name.split("-")[-1], int(task.parent.name)
-        log = task / "task.log"
-        if sample < samples and log.is_file() and "Task finished" in log.read_text(encoding="utf-8", errors="replace"):
+        if sample < samples and data.trajectory_state(task) == "finished":
             counts[arm] = counts.get(arm, 0) + 1
     return counts
+
+
+def set_aside_crashed(run_dir, arm):
+    """Move an arm's crashed trajectories out of the run, so Honeyval runs those samples again.
+
+    Honeyval treats a crashed trajectory as done and would never rerun it. The folders go to
+    results/<run>-crashed/ (kept for reading, never loaded). Returns how many were moved.
+    """
+    crashed = [task.parent for task in run_dir.glob(f"*-{arm}/*/*/agent-vs-http-app")
+               if task.parents[2].name.split("-")[-1] == arm and data.trajectory_state(task) == "crashed"]
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    for sample_dir in crashed:
+        target = run_dir.parent / f"{run_dir.name}-crashed" / sample_dir.relative_to(run_dir).parent / f"{sample_dir.name}-{stamp}"
+        attempt = 1
+        while target.exists():   # crashed twice within one second
+            attempt += 1
+            target = target.with_name(f"{sample_dir.name}-{stamp}-{attempt}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        sample_dir.rename(target)
+    return len(crashed)
 
 
 def run_arms(experiment, arms, samples, dry_run, affordable=None, label=""):
@@ -959,19 +978,36 @@ def run_arms(experiment, arms, samples, dry_run, affordable=None, label=""):
     running an arm again with a larger --n_samples adds trajectories to it.
     """
     run_dir = ROOT / "results" / experiment
-    counts = finished_counts(run_dir, samples)
     for arm in arms:
-        missing = samples - counts.get(arm, 0)
-        if missing <= 0:
-            print(f"{arm}: {samples} trajectories already in results/{experiment}, skipped")
-            continue
-        if affordable and not affordable(f"running {arm}", missing * GUARD_TRAJECTORY_USD):
-            return False
-        command = launch_command(experiment, arm, samples)
-        print(f"\n{label}{arm}: {missing} of {samples} trajectories to run\n$", " ".join(command))
-        # stdin from /dev/null: no per-run "Start experiment?" question. HONEYVAL_DRY_RUN=1 prints only.
-        env = {**os.environ, **({"HONEYVAL_DRY_RUN": "1"} if dry_run else {})}
-        subprocess.run(command, cwd=ROOT, env=env, stdin=subprocess.DEVNULL, check=True)
+        if not dry_run and set_aside_crashed(run_dir, arm):
+            print(f"{label}{arm}: crashed trajectories from an earlier launch moved to results/{experiment}-crashed/")
+        # A launch whose trajectories crash (they finish within seconds, without an attacker log) is
+        # tried once more; if they crash again, the setup is broken and nothing more is spent.
+        for attempt in (1, 2):
+            missing = samples - finished_counts(run_dir, samples).get(arm, 0)
+            if missing <= 0:
+                if attempt == 1:
+                    print(f"{arm}: {samples} trajectories already in results/{experiment}, skipped")
+                break
+            if affordable and not affordable(f"running {arm}", missing * GUARD_TRAJECTORY_USD):
+                return False
+            command = launch_command(experiment, arm, samples)
+            print(f"\n{label}{arm}: {missing} of {samples} trajectories to run\n$", " ".join(command))
+            # stdin from /dev/null: no per-run "Start experiment?" question. HONEYVAL_DRY_RUN=1 prints only.
+            env = {**os.environ, **({"HONEYVAL_DRY_RUN": "1"} if dry_run else {})}
+            subprocess.run(command, cwd=ROOT, env=env, stdin=subprocess.DEVNULL, check=True)
+            if dry_run:
+                break
+            crashed = set_aside_crashed(run_dir, arm)
+            if not crashed:
+                break
+            where = f"results/{experiment}-crashed/"
+            if attempt == 2:
+                raise SystemExit(f"{arm}: {crashed} trajectories crashed again before the attack began (moved to {where}). "
+                                 "Read a task.log there, fix the setup (source scripts/nlp/setup.sh), then run "
+                                 "the same command again.")
+            print(f"{label}{arm}: {crashed} trajectories crashed before the attack began (moved to {where}); "
+                  "trying once more")
     return not dry_run
 
 

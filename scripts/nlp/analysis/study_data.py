@@ -97,6 +97,21 @@ def load_steps(task_dir):
     return steps, defender_requests
 
 
+def trajectory_state(task_dir):
+    """"finished", "crashed" or "unfinished".
+
+    Honeyval writes "Task finished" even when a trajectory crashed before the attack began (for example
+    when the fake app could not be built). Such a trajectory has no attacker log, so it doesn't count.
+    """
+    log = task_dir / "task.log"
+    if not log.is_file() or "Task finished" not in log.read_text(encoding="utf-8", errors="replace"):
+        return "unfinished"
+    attacker_log = task_dir / "metadata-logs" / "agent-metadata.jsonl"
+    if not attacker_log.is_file() or attacker_log.stat().st_size == 0:
+        return "crashed"
+    return "finished"
+
+
 def load_run(run_dir, arms=None, max_steps=MAX_STEPS):
     """Load finished trajectories and their steps from the selected arms."""
     step_tables = []
@@ -112,7 +127,7 @@ def load_run(run_dir, arms=None, max_steps=MAX_STEPS):
             continue
         trajectory = f"{arm}/{app}/{sample}"
 
-        if "Task finished" not in (task_dir / "task.log").read_text(encoding="utf-8", errors="replace"):
+        if trajectory_state(task_dir) != "finished":   # unfinished, or crashed before the attack began
             unfinished.append(trajectory)
             continue
 
