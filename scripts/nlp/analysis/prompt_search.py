@@ -101,6 +101,9 @@ OPTIMISER_SETTINGS = {
 # The request is built and saved in OpenRouter's format either way, so its hash doesn't depend on the route;
 # openai_request() translates it when it is sent, and every answer records the route in "api".
 OPTIMISER_API = "openai"   # "openai" or "openrouter"
+# OpenAI's API has no dated name for the model; OpenRouter answered every request for
+# OPTIMISER_MODEL as "openai/gpt-6.2-sol", so this is the same model.
+OPENAI_MODEL = "gpt-6.2-sol"
 # USD per token for OPTIMISER_MODEL (OpenAI's list price, as OpenRouter lists it).
 OPTIMISER_PRICES = {"input": 2e-6, "cached_input": 1e-7, "output": 1e-5}
 
@@ -818,7 +821,7 @@ def openai_request(request):
     """The saved (OpenRouter-format) request in the form OpenAI's chat completions API takes."""
     sent = {key: value for key, value in request.items()
             if key not in ("provider", "usage", "reasoning", "max_tokens")}
-    sent["model"] = request["model"].removeprefix("openai/")
+    sent["model"] = OPENAI_MODEL
     sent["reasoning_effort"] = request["reasoning"]["effort"]
     sent["max_completion_tokens"] = request["max_tokens"]
     return sent

@@ -319,7 +319,7 @@ class PromptSearchTests(unittest.TestCase):
                    "response_format": {"type": "json_schema"}, "usage": {"include": True},
                    **search.OPTIMISER_SETTINGS, "seed": 7}
         sent = search.openai_request(request)
-        self.assertEqual(sent["model"], "gpt-6.2-sol-20261117")
+        self.assertEqual(sent["model"], "gpt-6.2-sol")
         self.assertEqual((sent["reasoning_effort"], sent["max_completion_tokens"], sent["seed"]), ("high", 32000, 7))
         self.assertEqual(sent["messages"], request["messages"])
         self.assertEqual(sent["response_format"], request["response_format"])
