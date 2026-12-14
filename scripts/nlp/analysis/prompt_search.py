@@ -96,6 +96,13 @@ OPTIMISER_SETTINGS = {
     "max_tokens": 32000,
     "provider": {"only": ["openai"], "require_parameters": True},
 }
+# Where optimiser requests go. Replicates 1-9 (eb) and 1-8 (no_eb) went through OpenRouter; from
+# 14 Dec 2026 they go to OpenAI's API directly (OpenRouter's credit is kept for the decision model).
+# The request is built and saved in OpenRouter's format either way, so its hash doesn't depend on the route;
+# openai_request() translates it when it is sent, and every answer records the route in "api".
+OPTIMISER_API = "openai"   # "openai" or "openrouter"
+# USD per token for OPTIMISER_MODEL (OpenAI's list price, as OpenRouter lists it).
+OPTIMISER_PRICES = {"input": 2e-6, "cached_input": 1e-7, "output": 1e-5}
 
 # The eb track's rounds are scored in the full view only: that's what the optimiser reads.
 SEARCH_VIEWS = {"full": data.VIEWS["full"]}
@@ -807,6 +814,24 @@ def write_round(track, rnd, answers, design):
     return labels
 
 
+def openai_request(request):
+    """The saved (OpenRouter-format) request in the form OpenAI's chat completions API takes."""
+    sent = {key: value for key, value in request.items()
+            if key not in ("provider", "usage", "reasoning", "max_tokens")}
+    sent["model"] = request["model"].removeprefix("openai/")
+    sent["reasoning_effort"] = request["reasoning"]["effort"]
+    sent["max_completion_tokens"] = request["max_tokens"]
+    return sent
+
+
+def openai_cost(usage):
+    """USD of one OpenAI answer, from its token counts (reasoning tokens are part of completion_tokens)."""
+    cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
+    return ((usage.get("prompt_tokens", 0) - cached) * OPTIMISER_PRICES["input"]
+            + cached * OPTIMISER_PRICES["cached_input"]
+            + usage.get("completion_tokens", 0) * OPTIMISER_PRICES["output"])
+
+
 def ask_optimiser(request, folder, send):
     """The optimiser's answer for this exact request: saved, sent now (send) or None."""
     input_hash = hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()[:12]
@@ -820,10 +845,18 @@ def ask_optimiser(request, folder, send):
     if not send:
         return None, input_hash, output_file
     import requests
-    reply = requests.post("https://openrouter.ai/api/v1/chat/completions", json=request,
-                          headers={"Authorization": f"Bearer {data.read_api_key()}"}, timeout=900)
-    reply.raise_for_status()
+    if OPTIMISER_API == "openai":
+        reply = requests.post("https://api.openai.com/v1/chat/completions", json=openai_request(request),
+                              headers={"Authorization": f"Bearer {data.read_api_key('OPENAI_API_KEY')}"}, timeout=900)
+    else:
+        reply = requests.post("https://openrouter.ai/api/v1/chat/completions", json=request,
+                              headers={"Authorization": f"Bearer {data.read_api_key()}"}, timeout=900)
+    if not reply.ok:
+        raise SystemExit(f"The optimiser request failed ({OPTIMISER_API}, HTTP {reply.status_code}): {reply.text[:2000]}")
     answer = reply.json()
+    answer["api"] = OPTIMISER_API
+    if OPTIMISER_API == "openai":
+        answer.setdefault("usage", {})["cost"] = openai_cost(answer["usage"])
     output_file.write_text(json.dumps(answer, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"  saved the answer ({(answer.get('usage') or {}).get('cost', 0):.2f} USD)")
     return answer, input_hash, output_file
@@ -858,7 +891,8 @@ def reflect(track, rnd, send, design):
             raise
         answers[parent] = (result, input_hash)
         calls.append({"parent": parent, "candidates": k, "input_hash": input_hash,
-                      "model_that_answered": answer.get("model"), "cost_usd": (answer.get("usage") or {}).get("cost")})
+                      "model_that_answered": answer.get("model"), "api": answer.get("api", "openrouter"),
+                      "cost_usd": (answer.get("usage") or {}).get("cost")})
     if len(answers) < len(parents):
         print("Nothing sent for the inputs above. Read them, then rerun with --send.")
         return None
@@ -1286,6 +1320,7 @@ def reflect_replicate(track, r, k, pools):
     plan = {"track": track, "replicate": r, "seed": seed, "candidates": labels,
             "foci": {label: c["focus"] for label, c in zip(labels, result["candidates"])},
             "optimiser_input_hash": input_hash, "model_that_answered": answer.get("model"),
+            "api": answer.get("api", "openrouter"),
             "cost_usd": (answer.get("usage") or {}).get("cost"), "created": time.strftime("%Y-%m-%d %H:%M")}
     (folder / "replicate.json").write_text(json.dumps(plan, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     for label in labels:

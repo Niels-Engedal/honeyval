@@ -215,3 +215,7 @@ The only piece left out is GEPA's Pareto pool. It keeps candidates that are each
 - **Can't:** whether the advantage compounds over rounds (the searches show one example of that per track), or whether it holds for other apps and attackers.
 
 **Where it lives.** `prompt_search.py replicate` runs it, and `replicate-status` shows how far it is. The records go to `results/NLP-LUNA-REPLICATES/<track>/rep_<r>/` and the runs to `results/NLP-LUNA-REPLICATES-RUN/`. Part 7.4 of the notebook computes everything above.
+
+**Deviations (recorded before any replicate score was looked at).**
+- **14 December 2026: the optimiser's route changed.** At 01:01 the OpenRouter key reached its spending limit and every optimiser request failed (HTTP 403) until the run was restarted that morning. From then on, optimiser requests go to OpenAI's API directly. It's the same model (`gpt-6.2-sol-20261117`) with the same messages, JSON schema, reasoning effort, token limit and seed. Replicates 1–9 of `eb` and 1–8 of `no_eb` went through OpenRouter (provider OpenAI only); every later call goes through OpenAI. Each call's route is saved as `api` in its `replicate.json` and answer file.
+- **What it changes in the analysis:** nothing in the primary test. As a sensitivity check, Part 7.4 also reports the same test on replicates 10–20 only, where both tracks used the same route. Replicate 9 is the one replicate whose two calls took different routes.

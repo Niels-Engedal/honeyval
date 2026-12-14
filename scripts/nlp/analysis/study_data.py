@@ -272,15 +272,15 @@ def request_hash(request):
     return hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()[:16]
 
 
-def read_api_key():
-    if os.environ.get("OPENROUTER_API_KEY"):
-        return os.environ["OPENROUTER_API_KEY"]
+def read_api_key(name="OPENROUTER_API_KEY"):
+    if os.environ.get(name):
+        return os.environ[name]
     env_file = ROOT / ".env"
     if env_file.exists():
         for line in env_file.read_text(encoding="utf-8-sig").splitlines():
-            if line.strip().startswith("OPENROUTER_API_KEY="):
+            if line.strip().startswith(f"{name}="):
                 return line.split("=", 1)[1].strip().strip("'\"")
-    raise SystemExit("Set OPENROUTER_API_KEY, or add OPENROUTER_API_KEY=... to .env in the repository root")
+    raise SystemExit(f"Set {name}, or add {name}=... to .env in the repository root")
 
 
 def ask_decision_model(request, api_key):

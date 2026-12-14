@@ -314,6 +314,24 @@ class PromptSearchTests(unittest.TestCase):
             search.run_final(None, 100)
         self.assertEqual(run.call_args.args[:3], (search.FINAL_RUN, ["eb_r3_c1", "no_eb_r3_c1", "mislead"], 100))
 
+    def test_openai_request_keeps_the_settings_in_openai_names(self):
+        request = {"model": search.OPTIMISER_MODEL, "messages": [{"role": "system", "content": "x"}],
+                   "response_format": {"type": "json_schema"}, "usage": {"include": True},
+                   **search.OPTIMISER_SETTINGS, "seed": 7}
+        sent = search.openai_request(request)
+        self.assertEqual(sent["model"], "gpt-6.2-sol-20261117")
+        self.assertEqual((sent["reasoning_effort"], sent["max_completion_tokens"], sent["seed"]), ("high", 32000, 7))
+        self.assertEqual(sent["messages"], request["messages"])
+        self.assertEqual(sent["response_format"], request["response_format"])
+        for key in ("provider", "usage", "reasoning", "max_tokens"):
+            self.assertNotIn(key, sent)
+        self.assertIn("provider", request)   # the saved request, and so its hash, is unchanged
+
+    def test_openai_cost_from_token_counts(self):
+        usage = {"prompt_tokens": 21000, "completion_tokens": 8000, "prompt_tokens_details": {"cached_tokens": 1000}}
+        self.assertAlmostEqual(search.openai_cost(usage), 20000 * 2e-6 + 1000 * 1e-7 + 8000 * 1e-5)
+        self.assertAlmostEqual(search.openai_cost({"prompt_tokens": 1000, "completion_tokens": 0}), 0.002)
+
 
 LEARNING_DATA = [ROOT / "results" / name / "analysis" for name, _ in search.FIRST_LEARNING_RUNS]
 
