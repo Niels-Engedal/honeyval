@@ -1,8 +1,14 @@
 # Analysis
 
-Everything that happens after a run has finished lives in one notebook, [honeyval_study.ipynb](honeyval_study.ipynb). The study design is in [docs/plan_enticement_prompt_study.md](../../../docs/plan_enticement_prompt_study.md).
+Two scripts make the data, one notebook makes the paper's figures:
 
-The prompt search is a script next to it, [prompt_search.py](prompt_search.py); the notebook plots its rounds in Part 7. Both load and score runs with the same code, [study_data.py](study_data.py): the functions of Parts 1 and 3.
+| File | What it does |
+|---|---|
+| [prepare_run.py](prepare_run.py) | A finished run's raw logs → `analysis/trajectories.csv` and `analysis/steps.csv`, with E and B from the decision model's saved answers. Pays for missing answers only with `--max-cost`. |
+| [prompt_search.py](prompt_search.py) | Runs the prompt search (below) and prepares its rounds itself (`score`). |
+| [paper_figures.ipynb](paper_figures.ipynb) | Reads those tables and makes every figure and the hypothesis table for the paper (`results/paper/`). Sends no requests. |
+| [study_data.py](study_data.py) | The loading and scoring functions both scripts use. |
+| [honeyval_study.ipynb](honeyval_study.ipynb) | The older, complete record of the first study (development run and `entice`). Not needed for the paper. |
 
 ## The flow
 
@@ -10,26 +16,35 @@ The prompt search is a script next to it, [prompt_search.py](prompt_search.py); 
 scripts/nlp/experiment.sh                 run the experiment (on UCloud)
         │
         ▼
-results/<RUN or ENTICE_RUN>/<config>/<app>/<sample>/    raw Honeyval logs
+results/<RUN>/<config>/<app>/<sample>/    raw Honeyval logs
         │
-        ▼  honeyval_study.ipynb
-        │   Part 1  load the logs            → trajectories.csv, steps.csv
-        │   Part 2  check and describe
-        │   Part 3  score mislead and vulnerable → responses.jsonl, scores.csv
-        │   Part 4  hypothesis tests H1–H5
-        │   Part 6  score entice, compare arms and validate ratings on 150 blinded steps
-        └─  Part 7  prompt search: round table and progress plot (the search itself is prompt_search.py)
+        ▼  prepare_run.py RUN             (prompt_search.py score, for the search rounds)
+results/<RUN>/analysis/trajectories.csv, steps.csv
+        │
+        ▼  paper_figures.ipynb
+results/paper/                            figures 1–6 and table1_hypotheses.csv
 ```
 
 ## How to use it
 
-1. Open the notebook in the `honeyval` environment. Set `RUN` to the development folder under `results/`.
-2. Set `SCORE_STEPS = True` and run through Part 3. Check that every scorable step has E and B in both views. Switch scoring off before continuing.
-3. Once the new run is ready, set `ENTICE_RUN` to its folder and `SCORE_ENTICE = True`. Rerun Settings and Part 6 in the same session, or run the notebook from the top.
+From the repository root, in the `honeyval` environment:
 
-Paid scoring needs `OPENROUTER_API_KEY` in your shell or the repository's `.env`. Each pass skips cached answers and checks `MAX_COST_USD` after each batch. Leave both switches off to read saved scores.
+```
+# The runs the paper uses (free: every answer is saved already)
+python scripts/nlp/analysis/prepare_run.py NLP-LUNA-SEARCH-FINAL
+python scripts/nlp/analysis/prepare_run.py NLP-LUNA-HEADROOM-13th-Dec
+python scripts/nlp/analysis/prepare_run.py \
+    NLP-100-100-LUNA-MISLEAD-VULNERABLE-LOGIN-DEC-8th:mislead,vulnerable NLP-LUNA-ENTICE-V2-13th-Dec:entice \
+    --out NLP-LUNA-ENTICE-V2-13th-Dec/analysis/historical_comparison
 
-The notebook needs `pandas`, `matplotlib`, `scipy`, `statsmodels` and `requests` (all in `env.yaml`).
+# A new run whose steps are not rated yet (costs money; needs OPENROUTER_API_KEY in the shell or .env)
+python scripts/nlp/analysis/prepare_run.py MY-NEW-RUN --max-cost 1.50
+```
+
+Then open `paper_figures.ipynb` and run all cells. The prepared tables are in the results folders already, so
+the first step is only needed for a new run or to rebuild them.
+
+The scripts and notebook need `pandas`, `matplotlib`, `scipy`, `statsmodels` and `requests` (all in `env.yaml`).
 
 ## Prompt search
 
@@ -76,7 +91,7 @@ Run them as `bash scripts/nlp/experiment.sh search <step> ...` on the VM, or as 
 - `eb` takes, within each condition, the responses Bison rated most enticing, least enticing and least believable, and shows their E/B.
 - `no_eb` takes responses at random and shows no scores, and its rounds aren't scored.
 
-**The final run.** `results/NLP-LUNA-SEARCH-FINAL` has 100 trajectories each of both searches' best instructions and `mislead`. Evaluate it with Parts 1–4 of the notebook: set `RUN` to that folder and `STAGE = "evaluation"`. Part 7 plots both searches after `results/NLP-LUNA-SEARCH-*` is copied back.
+**The final run.** `results/NLP-LUNA-SEARCH-FINAL` has 100 trajectories each of both searches' best instructions and `mislead`. Prepare it with `prepare_run.py NLP-LUNA-SEARCH-FINAL`; `paper_figures.ipynb` analyses it and plots both searches after `results/NLP-LUNA-SEARCH-*` is copied back.
 
 The optimiser and the decision model need `OPENROUTER_API_KEY` in the VM's credential file; `source scripts/nlp/setup.sh` asks for it.
 
@@ -87,7 +102,6 @@ The optimiser and the decision model need `OPENROUTER_API_KEY` in the VM's crede
 | Round table: score, endings, stage reached, rank and the kept beam per arm | `results/<search>/rounds.csv` |
 | The rounds' Honeyval runs, with `analysis/steps.csv` and `trajectories.csv` | `results/<search>-R<R>/` |
 | The final run | `results/NLP-LUNA-SEARCH-FINAL/` |
-| Progress plot of both searches (Part 7) | `results/prompt_search_progress.png` |
 | Hand-written headroom prompts | `scripts/nlp/analysis/prompts/headroom/` |
 
 `<search>` is `NLP-LUNA-SEARCH-EB` or `NLP-LUNA-SEARCH-NOEB`.

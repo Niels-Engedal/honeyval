@@ -16,8 +16,8 @@ The search keeps a beam of the best instructions found so far (2 by default). On
 Two tracks: eb (within each condition, the optimiser sees the responses rated most enticing, least
 enticing and least believable, with their E/B) and no_eb (the control: responses drawn at random, no
 E/B). Everything else is identical. After both searches, final runs each track's best instruction and
-mislead on fresh data, 100 trajectories each, in one run that Parts 1-4 of honeyval_study.ipynb
-evaluate. Part 7 of the notebook plots the searches.
+mislead on fresh data, 100 trajectories each, in one run. prepare_run.py prepares that run and
+paper_figures.ipynb analyses it and plots the searches.
 
 The beam, the number of new candidates and the stages are set per search (--beam, --candidates,
 --stages); they are saved with the search when round 1's candidates are written.
@@ -1052,7 +1052,7 @@ def run_final(arms, samples, dry_run=False, affordable=None):
     print(f"Final: {arms}, {samples} trajectories each → results/{FINAL_RUN}")
     done = run_arms(FINAL_RUN, arms, samples, dry_run, affordable)
     if done:
-        print(f"Evaluate it with Parts 1-4 of the notebook: RUN = \"{FINAL_RUN}\", STAGE = \"evaluation\".")
+        print(f"Prepare it with prepare_run.py {FINAL_RUN}, then run paper_figures.ipynb.")
     return done
 
 
@@ -1392,7 +1392,7 @@ def replicate(replicates, candidates, samples, max_cost, dry_run=False):
                         label=f"[Replicate {r} of {replicates}, reference] "):
             return False
         print_spending("replicates", max_cost)
-    print(f"\nDone: {replicates} replicates per track. Analyse them in Part 7.4 of the notebook.")
+    print(f"\nDone: {replicates} replicates per track. paper_figures.ipynb (section 4) analyses them.")
     return True
 
 
