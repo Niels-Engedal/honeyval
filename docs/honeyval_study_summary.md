@@ -43,11 +43,13 @@ The winner of each search and a fresh `mislead` baseline then ran together in `N
 
 ## How to read the results
 
-The estimates below come from the saved [study notebook](../scripts/nlp/analysis/honeyval_study.ipynb), Parts 1–4 and 7.4. The numbering follows the [paper notebook](../scripts/nlp/analysis/paper_figures.ipynb). The original plan calls interaction length H1 and next-step abandonment H3. **Interaction length remains the primary experimental outcome.**
+The [paper notebook](../scripts/nlp/analysis/paper_figures.ipynb) contains the main tests, model checks and sensitivity analyses. The [study notebook](../scripts/nlp/analysis/honeyval_study.ipynb) records the earlier analyses. The original plan calls interaction length H1 and next-step abandonment H3. **Interaction length remains the primary experimental outcome.**
 
 Each *p*-value measures how often the test would produce a result at least this extreme if the null hypothesis and model assumptions held. The values below are two-sided and unadjusted. The 95% confidence intervals (CIs) show the precision of the estimates. A difference of zero or a ratio of one represents no effect. Intervals spanning that value leave both directions possible.
 
-The paper applies **Holm's correction** across six tests. These cover H1, both winners versus `mislead` for H2 and H3, and the primary H4 test. The two random-winner comparisons remain in that family even though this summary treats them as controls. Holm compares the smallest *p*-value with .05/6, the next with .05/5 and so on, stopping at the first failed comparison. Only H1 passes. [Holm procedure](https://stat.ethz.ch/R-manual/R-devel/library/stats/html/p.adjust.html)
+The paper applies **Holm's correction to four tests**, one per main hypothesis. H1 tests the association between E and giving up next. H2 and H3 compare the E/B winner with `mislead` on E and interaction length, respectively. H4 uses the primary permutation test across all 40 optimiser calls.
+
+After reviewing the initial results, we revised the correction to treat the two random-winner comparisons against `mislead` as controls. Table 1 shows raw *p*-values for those controls and the exploratory and supplementary tests. Holm compares the four main *p*-values in ascending order with .05/4, .05/3, .05/2 and .05, stopping at the first failed comparison. Only H1 passes. [Holm procedure](https://stat.ethz.ch/R-manual/R-devel/library/stats/html/p.adjust.html)
 
 ## H1 · Enticingness and immediate persistence
 
@@ -80,6 +82,20 @@ The **linear mixed-effects model** compares mean E at the same step number. The 
 **Poisson regression** models the expected request count for each condition. Dividing the winner's expected count by the baseline count gives the rate ratio. A ratio above one favours H3. The study checks whether counts vary more than the Poisson model expects by dividing Pearson's chi-squared statistic by the residual degrees of freedom. Its rule switches to **negative binomial regression**, which allows additional variation, above 1.5.
 
 **Result.** Dispersion was 0.44, so the analysis retained Poisson regression. The rate ratio was **2.91 / 3.08 = 0.945** (95% CI 0.805 to 1.109, *p* = .487). The point estimate is 5.5% fewer requests. The interval also allows a modest increase. The data do not support H3.
+
+## Model checks for H1–H3
+
+We added these checks after reviewing the main results. They use the same observations as the original fits. We report unadjusted diagnostic *p*-values separately from the four main tests. The checks found departures from the models' assumptions, but the conclusions for H1–H3 held up.
+
+**H1 · Functional form.** We allowed E, B and step number to have curved relationships with the hazard on the complementary log-log scale. Each restricted cubic spline used knots at the predictor's 10th, 50th and 90th percentiles. A trajectory-clustered Wald test found evidence of curvature overall (χ²(3) = 46.90, *p* < .001). The clearest departure involved step number (*p* < .001). There was some evidence for B (*p* = .012) and little for E (*p* = .957). An additional E × step interaction gave *p* = .058, leaving uncertainty about whether the association changes over time.
+
+For a like-for-like comparison, we increased E from its 25th percentile (−0.785) to its 75th (−0.198), holding the other predictors fixed. The estimated hazard ratio was **0.315** (95% CI 0.214 to 0.463) in the original model and **0.388** (0.259 to 0.582) with splines. Both estimates associate higher E with less next-step abandonment. The one-point estimate above assumes a constant slope.
+
+**H2 · Residuals.** We compared observed E with fitted E including each trajectory's random intercept. The normal Q–Q plot showed a shorter lower tail than expected, and residuals were right-skewed (skewness 0.41). Residual standard deviations were similar across prompts (0.277 to 0.287). The residuals-versus-fitted plot showed a systematic pattern by step. Mean residuals fell from +0.121 at step 3 to −0.198 at step 4, indicating that the linear step term missed part of the trend. Very late steps were sparse.
+
+As a sensitivity check, we fitted linear regression with a separate mean for each step and trajectory-clustered standard errors. The adjusted E/B winner difference from `mislead` remained small at **+0.006 points** (95% CI −0.020 to +0.032, *p* = .649).
+
+**H3 · Robust standard errors.** The dispersion of 0.44 indicated less variation than the Poisson model assumed. We refitted the same model with HC0 sandwich standard errors, using one observation per trajectory. The standard error of the log rate ratio fell from 0.082 to 0.057. The E/B winner's rate ratio remained **0.945** (robust 95% CI 0.845 to 1.057, *p* = .321). The interval still included one.
 
 ## H4 · Value of E/B feedback to the optimiser
 
