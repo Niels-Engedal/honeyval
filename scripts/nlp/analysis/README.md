@@ -6,7 +6,11 @@ Two scripts make the data, one notebook makes the paper's figures:
 |---|---|
 | [prepare_run.py](prepare_run.py) | A finished run's raw logs → `analysis/trajectories.csv` and `analysis/steps.csv`, with E and B from the decision model's saved answers. Pays for missing answers only with `--max-cost`. |
 | [prompt_search.py](prompt_search.py) | Runs the prompt search (below) and prepares its rounds itself (`score`). |
-| [paper_figures.ipynb](paper_figures.ipynb) | Reads those tables and makes every figure and the hypothesis table for the paper (`results/paper/`). Sends no requests. |
+| [paper_figures.ipynb](paper_figures.ipynb) | Reads those tables and makes the paper figures, hypothesis table and assumption checks (`results/paper/`). Sends no requests. |
+| [hazard_models.py](hazard_models.py) | Fits H1 and H1b with an E × centred step interaction, calculates average E contrasts and checks curvature. |
+| [enticingness_models.py](enticingness_models.py) | Fits H2 with categorical step and trajectory-clustered standard errors and tests simpler step adjustments. |
+| [length_models.py](length_models.py) | Fits H3 using Poisson regression with HC0 robust standard errors and validates the trajectory counts. |
+| [replicate_checks.py](replicate_checks.py) | Checks H4 call scores, runs the call-level permutation test and checks sensitivity to shared seeds. |
 | [study_data.py](study_data.py) | The loading and scoring functions both scripts use. |
 | [honeyval_study.ipynb](honeyval_study.ipynb) | The older, complete record of the first study (development run and `entice`). Not needed for the paper. |
 
@@ -22,7 +26,7 @@ results/<RUN>/<config>/<app>/<sample>/    raw Honeyval logs
 results/<RUN>/analysis/trajectories.csv, steps.csv
         │
         ▼  paper_figures.ipynb
-results/paper/                            figures 1–6 and table1_hypotheses.csv
+results/paper/                            paper figures, table1_hypotheses.csv and assumption_checks.csv
 ```
 
 ## How to use it
@@ -44,7 +48,20 @@ python scripts/nlp/analysis/prepare_run.py MY-NEW-RUN --max-cost 1.50
 Then open `paper_figures.ipynb` and run all cells. The prepared tables are in the results folders already, so
 the first step is only needed for a new run or to rebuild them.
 
-The scripts and notebook need `pandas`, `matplotlib`, `scipy`, `statsmodels` and `requests` (all in `env.yaml`).
+### Paper results
+
+Run all cells once. The notebook writes the figures and two CSV files to `results/paper/`.
+
+- `table1_hypotheses.csv` reports H1–H4 and exploratory H1b. Holm correction covers the four main tests.
+- `assumption_checks.csv` contains four curvature checks per hazard model, three step checks for H2,
+  Pearson dispersion for H3 and the within-pair permutation check for H4. Diagnostic *p*-values are
+  unadjusted. The notebook also checks next-step labels, convergence, counts and replicate metadata.
+
+The [study summary](../../../docs/honeyval_study_summary.md#assumption-checks) explains the checks
+and their limitations.
+
+The scripts and notebook use `pandas`, `matplotlib`, `scipy`, `statsmodels` (including its `patsy`
+dependency) and `requests` from the Honeyval environment.
 
 ## Prompt search
 

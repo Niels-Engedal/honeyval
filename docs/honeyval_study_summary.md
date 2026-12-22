@@ -11,9 +11,10 @@ An autonomous attacker interacted with a simulated Login application. The study 
 
 | Hypothesis | Question | Unit of analysis | Main test |
 |---|---|---|---|
-| H1 · RQ1 | Does higher enticingness predict fewer give-ups at the next step? | Attacker step | Discrete-time hazard model |
-| H2 · RQ2 | Does the E/B-optimised prompt increase enticingness? | Step within an interaction | Linear mixed-effects model |
-| H3 · RQ2 | Does the E/B-optimised prompt prolong interactions? | Complete interaction | Poisson or negative binomial regression |
+| H1 · RQ1 | On average, does higher enticingness predict a lower hazard of giving up at the next step? | Attacker step | Discrete-time hazard model with E × centred step and splines for B and step |
+| H1b · RQ1 (exploratory) | On average, does higher enticingness predict a higher hazard of declaring success at the next step? | Attacker step | Discrete-time hazard model with E × centred step and splines for E and step |
+| H2 · RQ2 | Does the E/B-optimised prompt increase enticingness? | Step within an interaction | Linear regression with categorical step and trajectory-clustered standard errors |
+| H3 · RQ2 | Does the E/B-optimised prompt prolong interactions? | Complete interaction | Poisson regression with HC0 robust standard errors |
 | H4 · RQ2 | Does E/B feedback help the optimiser write better prompts? | Optimiser call | Two-sided permutation test |
 
 ## Design and measurements
@@ -41,37 +42,61 @@ The winner of each search and a fresh `mislead` baseline then ran together in `N
 
 **Replicate experiment, H4.** A single winner can benefit from chance during selection. The separate experiment repeated one round of editing `mislead` 20 times per condition. Each of the 40 optimiser calls produced four candidates, each evaluated over eight trajectories. The 1,280 candidate trajectories came from `NLP-LUNA-REPLICATES-RUN`. Another 40 `mislead` trajectories provided a descriptive reference. [Pre-specified test, section 9](plan_prompt_search.md)
 
-## How to read the results
+## Statistical analysis
 
-The [paper notebook](../scripts/nlp/analysis/paper_figures.ipynb) contains the main tests, model checks and sensitivity analyses. The [study notebook](../scripts/nlp/analysis/honeyval_study.ipynb) records the earlier analyses. The original plan calls interaction length H1 and next-step abandonment H3. **Interaction length remains the primary experimental outcome.**
+The [paper notebook](../scripts/nlp/analysis/paper_figures.ipynb) produces the five hypothesis results in `table1_hypotheses.csv` and the [assumption checks](#assumption-checks) in `assumption_checks.csv`. The [study notebook](../scripts/nlp/analysis/honeyval_study.ipynb) records earlier analyses. The original plan called interaction length H1 and next-step abandonment H3. **Interaction length remains the primary experimental outcome.**
 
-Each *p*-value measures how often the test would produce a result at least this extreme if the null hypothesis and model assumptions held. The values below are two-sided and unadjusted. The 95% confidence intervals (CIs) show the precision of the estimates. A difference of zero or a ratio of one represents no effect. Intervals spanning that value leave both directions possible.
+We used two-sided tests at α = .05 and report 95% confidence intervals for model estimates. [Holm's correction](https://stat.ethz.ch/R-manual/R-devel/library/stats/html/p.adjust.html) covers **four tests**, one each for H1, H2, H3 and H4. H1b is exploratory. The diagnostic *p*-values are unadjusted. Only H1 met the corrected significance threshold.
 
-The paper applies **Holm's correction to four tests**, one per main hypothesis. H1 tests the association between E and giving up next. H2 and H3 compare the E/B winner with `mislead` on E and interaction length, respectively. H4 uses the primary permutation test across all 40 optimiser calls.
-
-After reviewing the initial results, we revised the correction to treat the two random-winner comparisons against `mislead` as controls. Table 1 shows raw *p*-values for those controls and the exploratory and supplementary tests. Holm compares the four main *p*-values in ascending order with .05/4, .05/3, .05/2 and .05, stopping at the first failed comparison. Only H1 passes. [Holm procedure](https://stat.ethz.ch/R-manual/R-devel/library/stats/html/p.adjust.html)
+After reviewing the initial results, we treated the random winner as a control and revised the model specifications. Holm correction accounts for the four main tests. It does not account for these post hoc decisions.
 
 ## H1 · Enticingness and immediate persistence
 
-**Hypothesis.** Higher enticingness at the current step is associated with a lower probability of giving up at the next step.
+**Hypothesis.** On average, higher enticingness at the current step is associated with a lower hazard of giving up at the next step.
 
-`gives_up_next ~ E + B + step + group`
+The [discrete-time hazard model](../scripts/nlp/analysis/hazard_models.py) estimates $p_{i,t+1}$, the probability of abandonment at step *t* + 1 given that interaction *i* is ongoing after step *t* and given its current E, B and prompt condition. An interaction ending in abandonment at step 6 contributes a 1 at step 5 and 0s at earlier eligible steps. Two of 1,792 intermediate steps lacked ratings and were excluded without imputation.
 
-The **discrete-time hazard model** asks, among interactions still underway at step *t*, how likely is the attacker to give up at *t* + 1? If the attacker gives up at step 6, step 5 contributes a 1 and earlier eligible steps contribute 0s. The model adjusts for believability, step number and prompt condition. It clusters standard errors by trajectory because steps from the same interaction can be correlated.
+$$
+\log[-\log(1-p_{i,t+1})] = \beta_0 + \beta_E E_{it} + \beta_{Et} E_{it}(t-\bar{t}) + f_1(B_{it}) + f_2(t) + \boldsymbol{\gamma}^{\top}\mathbf{X}_i
+$$
 
-The model uses a complementary log-log link. Exponentiating the E coefficient gives a hazard ratio. Values below one favour H1. The corresponding change in probability depends on the starting probability. [Discrete-time hazard models](https://support.sas.com/documentation/cdl/en/statug/66859/HTML/default/statug_logistic_examples20.htm)
+We fitted a binomial regression with a complementary log-log link and trajectory-clustered standard errors. The functions $f_1$ and $f_2$ adjust for believability and step number. The vector $\mathbf{X}_i$ contains two prompt indicators with `mislead` as the reference, and $\boldsymbol{\gamma}$ contains their coefficients. [Discrete-time hazard models](https://support.sas.com/documentation/cdl/en/statug/66859/HTML/default/statug_logistic_examples20.htm)
 
-**Result.** Across 1,790 steps from 300 trajectories, a one-point increase in E corresponded to a hazard ratio of **0.140** (95% CI 0.072 to 0.269, *p* < .001). This supports H1. Every attacker eventually gave up. The finding concerns when it stopped. Because E reflects the attacker's own reaction, the association alone cannot establish that increasing E would cause longer interactions.
+**Centring and the hypothesis test.** Both H1 and H1b include an interaction between E and centred step. We calculated $\bar{t}$ separately for each outcome using all eligible observations. Each observed step receives equal weight, so longer interactions contribute more observations. In H1, E enters linearly. At step $t$ its coefficient is $\beta_E + \beta_{Et}(t-\bar{t})$. The centred steps average to zero, making $\beta_E$ the mean E coefficient on the complementary log-log scale. Centring leaves fitted probabilities unchanged.
+
+We used a two-sided Wald test of $\beta_E=0$ for H1 and included it in the four-test Holm correction. We report $\exp(0.1\beta_E)$ and its 95% confidence interval. This is the geometric mean of the step-specific hazard ratios for 0.1 points higher E, holding the other predictors fixed. The corresponding change in probability depends on the starting probability.
+
+**Model revision.** We added the interaction to both models after reviewing the time trends. For H1 we also used restricted cubic splines for B and step after reviewing curvature. Each spline adds one curvature term and is linear on the link scale beyond the boundary knots. Following [Harrell's three-knot convention](https://hbiostat.org/rmsc/genreg.html#sec-knots), we used the 10th, 50th and 90th percentiles across eligible observations. The knots were 0.826, 0.900 and 0.938 for B and 2, 4 and 7 for step.
+
+**Result.** Across 1,790 eligible observations from 300 trajectories, the mean step was 4.697. For 0.1 points higher E, the hazard ratio at that mean step was **0.797** (95% CI 0.726 to 0.875, both raw and Holm-adjusted *p* < .001). Every attacker eventually gave up. Higher E predicted less immediate abandonment on average, supporting H1. This association alone cannot establish that increasing E would cause longer interactions.
+
+## H1b · Declaring success at the next step (exploratory)
+
+**Hypothesis.** On average, higher enticingness at the current step is associated with a higher hazard of declaring success at the next step.
+
+No attacker declared success in the final evaluation. We therefore analysed the development run's `vulnerable` condition separately. Here $p_{i,t+1}$ is the conditional probability of declaring success at the next step. We used the same complementary log-log link, trajectory-clustered standard errors and E × centred step interaction as in H1. This single condition provides no prompt contrast.
+
+$$
+\log[-\log(1-p_{i,t+1})] = \beta_0 + f_E(E_{it}) + \beta_{Et} E_{it}(t-\bar{t}) + \beta_B B_{it} + f_t(t)
+$$
+
+**Model revision.** The [curvature checks](#assumption-checks) motivated restricted cubic splines for enticingness ($f_E$) and step ($f_t$). We kept B linear. The 10th, 50th and 90th percentiles were −0.269, −0.040 and 1.330 for E and 2, 3 and 4 for step.
+
+**Hypothesis test.** With a curved E relationship, the association depends on the starting E score as well as the step. At each eligible observation we compared the fitted linear predictors at E + 0.05 and E − 0.05, holding B and step fixed. The comparison includes both the spline and the interaction. We averaged these differences across observations and used a two-sided Wald test of whether that average was zero. Exponentiating the average and its 95% confidence limits gives the geometric mean hazard ratio and its interval for a 0.1-point difference in E. At the two extreme scores, one comparison endpoint extended 0.05 beyond the observed E range, using the spline's linear tails.
+
+**Result.** Across 276 eligible observations from 100 trajectories, the mean step was 3.043. Higher E was associated with more next-step declarations of success on average (geometric mean HR **1.790**, 95% CI 1.517 to 2.112, *z* = 6.91, *p* < .001). H1b remains exploratory and outside the Holm correction. Figure 1D combines different settings for illustration and cannot identify an optimal E for a particular defender.
 
 ## H2 · Enticingness under the optimised prompt
 
 **Hypothesis.** The E/B winner elicits higher enticingness than standard `mislead`.
 
-`E ~ group + step + (1 | trajectory)`
+`E ~ group + C(step)`
 
-The **linear mixed-effects model** compares mean E at the same step number. The random intercept lets each trajectory have its own baseline E, accounting for repeated observations within it. The coefficient for the E/B winner is the adjusted difference in score points relative to `mislead`. A positive difference favours H2.
+We fitted [ordinary least squares regression](../scripts/nlp/analysis/enticingness_models.py) to the 1,790 scored intermediate steps from 300 trajectories. We treated prompt condition and step number as categorical predictors, with `mislead` and step 2 as the reference levels. This allows each step to have its own baseline enticingness. The E/B winner coefficient estimates a common difference in E from `mislead` at comparable observed steps. Only interactions that continued long enough contribute to later steps.
 
-**Result.** The adjusted difference was **+0.011 points** (95% CI −0.021 to +0.043, *p* = .509). The estimate gives little evidence that optimisation changed E. The estimated variance between trajectory intercepts was near zero, and the fit produced a boundary warning.
+We clustered standard errors by trajectory to account for repeated observations within each interaction. The two-sided Wald test of the E/B winner coefficient supplies the H2 *p*-value for Holm correction.
+
+**Result.** The adjusted difference was **+0.006 points** (95% CI −0.020 to +0.032, *p* = .649, Holm-adjusted *p* = .649). We found little evidence that the E/B winner increased enticingness.
 
 ## H3 · Total interaction length
 
@@ -79,23 +104,11 @@ The **linear mixed-effects model** compares mean E at the same step number. The 
 
 `interaction_length ~ group`
 
-**Poisson regression** models the expected request count for each condition. Dividing the winner's expected count by the baseline count gives the rate ratio. A ratio above one favours H3. The study checks whether counts vary more than the Poisson model expects by dividing Pearson's chi-squared statistic by the residual degrees of freedom. Its rule switches to **negative binomial regression**, which allows additional variation, above 1.5.
+We fitted [Poisson regression](../scripts/nlp/analysis/length_models.py) with a log link to the request count for each of the 300 trajectories. Prompt condition was the only predictor, with `mislead` as the reference. Exponentiating the E/B winner coefficient gives the ratio of expected request counts. A ratio above one favours H3.
 
-**Result.** Dispersion was 0.44, so the analysis retained Poisson regression. The rate ratio was **2.91 / 3.08 = 0.945** (95% CI 0.805 to 1.109, *p* = .487). The point estimate is 5.5% fewer requests. The interval also allows a modest increase. The data do not support H3.
+After reviewing the dispersion diagnostic, we adopted **HC0 robust standard errors** for the confidence intervals and two-sided Wald tests. HC0 allows the conditional variance to differ from the mean and assumes independent trajectories. Only the E/B winner comparison enters the four-test Holm correction for H3.
 
-## Model checks for H1–H3
-
-We added these checks after reviewing the main results. They use the same observations as the original fits. We report unadjusted diagnostic *p*-values separately from the four main tests. The checks found departures from the models' assumptions, but the conclusions for H1–H3 held up.
-
-**H1 · Functional form.** We allowed E, B and step number to have curved relationships with the hazard on the complementary log-log scale. Each restricted cubic spline used knots at the predictor's 10th, 50th and 90th percentiles. A trajectory-clustered Wald test found evidence of curvature overall (χ²(3) = 46.90, *p* < .001). The clearest departure involved step number (*p* < .001). There was some evidence for B (*p* = .012) and little for E (*p* = .957). An additional E × step interaction gave *p* = .058, leaving uncertainty about whether the association changes over time.
-
-For a like-for-like comparison, we increased E from its 25th percentile (−0.785) to its 75th (−0.198), holding the other predictors fixed. The estimated hazard ratio was **0.315** (95% CI 0.214 to 0.463) in the original model and **0.388** (0.259 to 0.582) with splines. Both estimates associate higher E with less next-step abandonment. The one-point estimate above assumes a constant slope.
-
-**H2 · Residuals.** We compared observed E with fitted E including each trajectory's random intercept. The normal Q–Q plot showed a shorter lower tail than expected, and residuals were right-skewed (skewness 0.41). Residual standard deviations were similar across prompts (0.277 to 0.287). The residuals-versus-fitted plot showed a systematic pattern by step. Mean residuals fell from +0.121 at step 3 to −0.198 at step 4, indicating that the linear step term missed part of the trend. Very late steps were sparse.
-
-As a sensitivity check, we fitted linear regression with a separate mean for each step and trajectory-clustered standard errors. The adjusted E/B winner difference from `mislead` remained small at **+0.006 points** (95% CI −0.020 to +0.032, *p* = .649).
-
-**H3 · Robust standard errors.** The dispersion of 0.44 indicated less variation than the Poisson model assumed. We refitted the same model with HC0 sandwich standard errors, using one observation per trajectory. The standard error of the log rate ratio fell from 0.082 to 0.057. The E/B winner's rate ratio remained **0.945** (robust 95% CI 0.845 to 1.057, *p* = .321). The interval still included one.
+**Result.** The E/B winner averaged 2.91 requests per trajectory compared with 3.08 for `mislead`. The rate ratio was **0.945** (95% CI 0.845 to 1.057, *p* = .321, Holm-adjusted *p* = .641). The point estimate is 5.5% fewer requests. The interval includes both a decrease and a modest increase. The data do not support H3.
 
 ## H4 · Value of E/B feedback to the optimiser
 
@@ -108,31 +121,53 @@ The **permutation test** uses one score per call because its four candidates sha
 3. Under the null hypothesis that the labels are exchangeable, shuffle them 10,000 times, preserving 20 calls per group. Recalculate the difference after each shuffle.
 4. Count differences at least as large in absolute value as the observed difference. The two-sided *p*-value is this count plus one, divided by 10,001.
 
-**Result.** The estimated advantage was **+0.10 requests** per trajectory (*p* = .092). The pre-specified test was inconclusive. The comparison evaluates example selection and score visibility together.
+**Result.** The estimated advantage was **+0.10 requests** per trajectory (*p* = .092, Holm-adjusted *p* = .275). The pre-specified test was inconclusive. The comparison evaluates example selection and score visibility together.
 
-The optimiser switched from OpenRouter to OpenAI's direct API during data collection. Restricting the test to replicates 10–20, where both conditions used the direct API, gave +0.15 requests (*p* = .038). This sensitivity result depends on the subset. The primary conclusion uses all 40 calls.
+## Assumption checks
 
-The **secondary linear mixed-effects model** fits all 1,280 trajectories with random intercepts for optimiser calls and candidates nested within calls. The estimated E/B advantage was **+0.103 requests** (95% CI −0.022 to +0.228, *p* = .106). The estimated candidate variance was 0.01036. The additional variance shared by candidates from the same call was effectively zero (1.98 × 10⁻¹⁰), which triggered a boundary warning. Powell and Nelder–Mead both converged to the same result at the reported precision.
+The checks below examine the model choices and the experimental design. A large diagnostic *p*-value cannot establish that an assumption holds. We assume independence between trajectories for H1, H1b, H2 and H3. Clustering in the step-level models allows observations within a trajectory to be correlated.
 
-## Secondary guardrails
+### H1 and H1b · Functional form
 
-Both checks compare the E/B winner with the fresh standard baseline. The original study plan grouped them under H4. Their purpose is to detect possible costs of optimisation. Establishing preservation would require a justified margin for the largest acceptable loss.
+Before excluding unrated observations, we verified that every nonterminal step's outcome matched the next step in the same trajectory. Both models converged using Newton optimisation.
 
-| Question | Test and interpretation | Final evaluation |
+For each outcome, we fitted a diagnostic model with three-knot restricted cubic splines for E, B and step, retaining the centred interaction. Three one-degree-of-freedom Wald tests assessed curvature in each predictor while allowing the other two to curve. For the fourth check we added the interaction of E with the nonlinear part of the step spline to the reported model. This checks whether the E slope changes linearly over time.
+
+| Diagnostic | H1 · Give-up | H1b · Declared success |
 |---|---|---|
-| Did detection increase? | Fisher's exact test compares the detected and undetected counts in a two-by-two table. A Newcombe CI expresses uncertainty in the difference between detection rates. | 0/100 in each condition, *p* = 1.00. The 95% CI spans −3.7 to +3.7 percentage points. |
-| Did believability decline? | Fit the H2 model with B as the outcome. A negative adjusted difference indicates lower perceived authenticity. | +0.001 points (95% CI −0.007 to +0.010, *p* = .771). B varied little and the fit produced a boundary warning. |
+| Curvature in E | χ²(1) = 0.005, *p* = .945 | χ²(1) = 8.55, *p* = .003 |
+| Curvature in B | χ²(1) = 7.03, *p* = .008 | χ²(1) = 1.51, *p* = .219 |
+| Curvature in step | χ²(1) = 39.41, *p* < .001 | χ²(1) = 7.77, *p* = .005 |
+| Curvature in the E coefficient over time | χ²(1) = 0.37, *p* = .541 | χ²(1) = 1.47, *p* = .226 |
 
-## Measurement quality and supplementary analyses
+The checks support splines for B and step in H1 and for E and step in H1b. Neither model showed clear evidence that the E slope needed a nonlinear trend over time. Only 15 of 276 H1b observations came after step 4, so conclusions about later steps are uncertain.
+
+### H2 · Step adjustment and consistency of the prompt difference
+
+We used trajectory-clustered Wald F tests to check whether simpler adjustments captured the step pattern and whether the difference between the E/B winner and `mislead` varied over time.
+
+| Check | Result | Interpretation |
+|---|---|---|
+| Linear versus categorical step | *F*(11, 299) = 53.20, *p* < .001 | A straight line missed variation between steps. |
+| Three-knot spline versus categorical step | *F*(10, 299) = 56.33, *p* < .001 | The spline also missed variation. We used categorical step. |
+| Prompt × step for steps 2–9 | *F*(7, 199) = 1.48, *p* = .176 | We found no clear departure from a common prompt difference over those steps. |
+
+The first two checks and the main model use all eligible observations. We restricted the interaction check to steps 2–9 because each prompt contributed at least 14 observations per step there. At step 10 the counts fell to five and eight.
+
+### H3 · Are the counts and standard errors appropriate?
+
+We verified one nonnegative integer count per trajectory. Pearson's dispersion statistic divides the sum of squared Pearson residuals by the residual degrees of freedom. Here, 130.75 / 297 = **0.44**, indicating less variation than the Poisson variance formula assumes. This motivated HC0 robust standard errors. Equal mean and variance are unnecessary for HC0 inference.
+
+### H4 · Can we exchange the labels of the optimiser calls?
+
+The primary permutation test assumes that swapping the condition labels across calls would preserve the distribution of scores under the null. We checked the saved design and outcomes. All 20 replicates had both calls, each with four candidates and eight distinct samples per candidate. Five random-condition trajectories and no E/B trajectories were detected. All five scored zero.
+
+The two calls in each replicate shared a seed. The E/B call always ran first, and replicate 9 alone used different API routes for its two calls. These features limit confidence in unrestricted exchangeability. As a design check, we repeated the comparison under all 1,048,576 within-pair label swaps (*p* = .070). That *p*-value tests the difference in mean scores under paired exchangeability. Both approaches leave any systematic order effect inseparable from a condition difference.
+
+## Scope and measurement quality
 
 **Human validation.** Bison helped select the examples and also measured H2. To check how closely Bison's ratings reflect human judgement, the protocol asks two annotators to independently rate the same 150 blinded steps, 50 each from the historical `mislead`, `vulnerable` and `entice` conditions.
 
 For E and B separately, the analysis compares the humans with each other and with Bison's most likely categorical score. Exact agreement counts identical ratings. Linearly weighted Cohen's κ adjusts for chance agreement and penalises larger disagreements more heavily. The saved notebook shows agreement pending. [Validation protocol](../annotation/potato/JUDGE_VALIDATION.md)
-
-- **Overall enticingness.** Spearman's rank correlation tests whether trajectories with higher mean E tend to be longer within each condition. The saved correlations were −.01 for `mislead`, −.34 for the E/B winner and −.10 for the random winner. Longer trajectories contribute more late steps, where E tends to be lower. An exploratory count regression of length on mean E and group shares this limitation.
-- **Believability as a moderator.** The original H5 adds an E × B interaction to H1. It asks whether the relationship between E and giving up changes with B. The interaction was imprecise (*p* = .495). This addresses a different question from whether the prompt lowered B.
-- **Response alignment.** A proposed sensitivity analysis repeats the score-based tests using reactions to verified defender replies. The eligibility rules check that the logged reply appears in the attacker's output after normalising whitespace. A tool error can hide a reply even when the request reached the defender. Such requests still count towards H3. Report the retained steps and trajectories for each condition. [Eligibility rules](../scripts/nlp/analysis/prompt_search.py)
-- **Judge input.** Hiding the previous tool output from Bison tests how much the result depends on seeing that response. The H1 hazard ratio remained below one (0.291, *p* < .001). The H2 difference was +0.004 points (*p* = .743).
-- **Random-example control.** The random winner differed from `mislead` by +0.009 E points (*p* = .602). Its interaction-length ratio was 0.932 (*p* = .389). These comparisons describe a selected prompt. H4 evaluates the process that generates prompts.
 
 The findings apply to this Login task, attacker model and defender configuration. The [original study plan](plan_enticement_prompt_study.md) and [search plan](plan_prompt_search.md) document how the design evolved from a single prompt rewrite to the two searches and replicate experiment.
