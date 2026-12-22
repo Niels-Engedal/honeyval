@@ -24,28 +24,33 @@ def call_scores(rows, *, replicates, candidates, samples):
     return calls["undetected_length"].mean().rename("score").reset_index()
 
 
-def permutation_test(calls, *, seed, n_permutations=10_000):
-    """Two-sided test of the E/B minus random difference across optimiser calls."""
+def permutation_test(calls, *, seed, n_permutations=10_000, return_null=False):
+    """Test for higher E/B scores. Optionally keep the same shuffles for the figure."""
     is_eb = calls["track"].eq("eb").to_numpy()
     scores = calls["score"].to_numpy()
-    observed = scores[is_eb].mean() - scores[~is_eb].mean()
+    n = is_eb.sum()
+    if not n or 2 * n != len(scores):
+        raise ValueError("H4 requires equally sized, nonempty groups")
+
+    def difference(labels):
+        # Sum the balanced arms before dividing so tied differences stay tied.
+        return (scores[labels].sum() - scores[~labels].sum()) / n
+
+    observed = difference(is_eb)
     rng = np.random.default_rng(seed)
-    extreme = 0
-    for _ in range(n_permutations):
-        labels = rng.permutation(is_eb)
-        difference = scores[labels].mean() - scores[~labels].mean()
-        extreme += abs(difference) >= abs(observed)
-    return observed, (extreme + 1) / (n_permutations + 1)
+    shuffled = np.array([difference(rng.permutation(is_eb)) for _ in range(n_permutations)])
+    p = (np.count_nonzero(shuffled >= observed) + 1) / (n_permutations + 1)
+    return (observed, p, shuffled) if return_null else (observed, p)
 
 
 def paired_permutation(calls):
-    """Check sensitivity to the shared seeds by swapping labels only within each pair."""
+    """Upper-tail H4 sensitivity check with swaps only within shared-seed pairs."""
     pairs = calls.pivot(index="replicate", columns="track", values="score")
     if pairs.isna().any().any() or not calls.groupby("replicate")["seed"].nunique().eq(1).all():
         raise ValueError("The paired sensitivity analysis requires complete same-seed pairs")
     differences = (pairs["eb"] - pairs["no_eb"]).to_numpy()
-    # Each call averages 32 integer counts, so the two-sided ties are exact in binary.
+    # Each call averages 32 integer counts, so ties are exact in binary.
     totals = np.array([0.0])
     for delta in differences:
         totals = np.concatenate((totals + delta, totals - delta))
-    return differences.mean(), np.mean(np.abs(totals) >= abs(differences.sum()))
+    return differences.mean(), np.mean(totals >= differences.sum())

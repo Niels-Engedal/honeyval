@@ -15,7 +15,7 @@ An autonomous attacker interacted with a simulated Login application. The study 
 | H1b · RQ1 (exploratory) | On average, does higher enticingness predict a higher hazard of declaring success at the next step? | Attacker step | Discrete-time hazard model with E × centred step and splines for E and step |
 | H2 · RQ2 | Does the E/B-optimised prompt increase enticingness? | Step within an interaction | Linear regression with categorical step and trajectory-clustered standard errors |
 | H3 · RQ2 | Does the E/B-optimised prompt prolong interactions? | Complete interaction | Poisson regression with HC0 robust standard errors |
-| H4 · RQ2 | Does E/B feedback help the optimiser write better prompts? | Optimiser call | Two-sided permutation test |
+| H4 · RQ2 | Does E/B feedback help the optimiser write better prompts? | Optimiser call | Upper-tail permutation test |
 
 ## Design and measurements
 
@@ -46,9 +46,9 @@ The winner of each search and a fresh `mislead` baseline then ran together in `N
 
 The [paper notebook](../scripts/nlp/analysis/paper_figures.ipynb) produces the five hypothesis results in `table1_hypotheses.csv` and the [assumption checks](#assumption-checks) in `assumption_checks.csv`. The [study notebook](../scripts/nlp/analysis/honeyval_study.ipynb) records earlier analyses. The original plan called interaction length H1 and next-step abandonment H3. **Interaction length remains the primary experimental outcome.**
 
-We used two-sided tests at α = .05 and report 95% confidence intervals for model estimates. [Holm's correction](https://stat.ethz.ch/R-manual/R-devel/library/stats/html/p.adjust.html) covers **four tests**, one each for H1, H2, H3 and H4. H1b is exploratory. The diagnostic *p*-values are unadjusted. Only H1 met the corrected significance threshold.
+We tested the five directional hypotheses with one-sided tests at α = .05. For the model contrasts, we report unadjusted one-sided 95% confidence bounds. H1 uses an upper bound because it predicts a decrease. H1b, H2 and H3 use lower bounds because they predict increases. The figures retain two-sided 95% intervals for fitted means, probabilities and the descriptive control comparisons. [Holm's correction](https://stat.ethz.ch/R-manual/R-devel/library/stats/html/p.adjust.html) covers **four tests**, one each for H1, H2, H3 and H4. H1b is exploratory. The diagnostic *p*-values are unadjusted. Only H1 met the corrected significance threshold.
 
-After reviewing the initial results, we treated the random winner as a control and revised the model specifications. Holm correction accounts for the four main tests. It does not account for these post hoc decisions.
+After reviewing the initial results, we switched to one-sided tests, treated the random winner as a control and revised the model specifications. The [original plan](plan_prompt_search.md) specified a two-sided permutation test for H4. We report that result alongside the revised analysis. Holm correction accounts for the four main tests. It does not account for these post hoc decisions.
 
 ## H1 · Enticingness and immediate persistence
 
@@ -64,11 +64,11 @@ We fitted a binomial regression with a complementary log-log link and trajectory
 
 **Centring and the hypothesis test.** Both H1 and H1b include an interaction between E and centred step. We calculated $\bar{t}$ separately for each outcome using all eligible observations. Each observed step receives equal weight, so longer interactions contribute more observations. In H1, E enters linearly. At step $t$ its coefficient is $\beta_E + \beta_{Et}(t-\bar{t})$. The centred steps average to zero, making $\beta_E$ the mean E coefficient on the complementary log-log scale. Centring leaves fitted probabilities unchanged.
 
-We used a two-sided Wald test of $\beta_E=0$ for H1 and included it in the four-test Holm correction. We report $\exp(0.1\beta_E)$ and its 95% confidence interval. This is the geometric mean of the step-specific hazard ratios for 0.1 points higher E, holding the other predictors fixed. The corresponding change in probability depends on the starting probability.
+We used a one-sided Wald test of $H_0\colon \beta_E \geq 0$ against $H_1\colon \beta_E < 0$. We report $\exp(0.1\beta_E)$ and its upper 95% confidence bound. This is the geometric mean of the step-specific hazard ratios for 0.1 points higher E, holding the other predictors fixed. The corresponding change in probability depends on the starting probability.
 
 **Model revision.** We added the interaction to both models after reviewing the time trends. For H1 we also used restricted cubic splines for B and step after reviewing curvature. Each spline adds one curvature term and is linear on the link scale beyond the boundary knots. Following [Harrell's three-knot convention](https://hbiostat.org/rmsc/genreg.html#sec-knots), we used the 10th, 50th and 90th percentiles across eligible observations. The knots were 0.826, 0.900 and 0.938 for B and 2, 4 and 7 for step.
 
-**Result.** Across 1,790 eligible observations from 300 trajectories, the mean step was 4.697. For 0.1 points higher E, the hazard ratio at that mean step was **0.797** (95% CI 0.726 to 0.875, both raw and Holm-adjusted *p* < .001). Every attacker eventually gave up. Higher E predicted less immediate abandonment on average, supporting H1. This association alone cannot establish that increasing E would cause longer interactions.
+**Result.** Across 1,790 eligible observations from 300 trajectories, the mean step was 4.697. For 0.1 points higher E, the hazard ratio at that mean step was **0.797** (95% upper bound 0.862, both raw and Holm-adjusted *p* < .001). Every attacker eventually gave up. Higher E predicted less immediate abandonment on average, supporting H1. This association alone cannot establish that increasing E would cause longer interactions.
 
 ## H1b · Declaring success at the next step (exploratory)
 
@@ -82,9 +82,9 @@ $$
 
 **Model revision.** The [curvature checks](#assumption-checks) motivated restricted cubic splines for enticingness ($f_E$) and step ($f_t$). We kept B linear. The 10th, 50th and 90th percentiles were −0.269, −0.040 and 1.330 for E and 2, 3 and 4 for step.
 
-**Hypothesis test.** With a curved E relationship, the association depends on the starting E score as well as the step. At each eligible observation we compared the fitted linear predictors at E + 0.05 and E − 0.05, holding B and step fixed. The comparison includes both the spline and the interaction. We averaged these differences across observations and used a two-sided Wald test of whether that average was zero. Exponentiating the average and its 95% confidence limits gives the geometric mean hazard ratio and its interval for a 0.1-point difference in E. At the two extreme scores, one comparison endpoint extended 0.05 beyond the observed E range, using the spline's linear tails.
+**Hypothesis test.** With a curved E relationship, the association depends on the starting E score as well as the step. At each eligible observation we compared the fitted linear predictors at E + 0.05 and E − 0.05, holding B and step fixed. The comparison includes both the spline and the interaction. We averaged these differences across observations and used a one-sided Wald test of whether that average was positive. Exponentiating the average and its lower 95% confidence bound gives the geometric mean hazard ratio and its lower bound for a 0.1-point difference in E. At the two extreme scores, one comparison endpoint extended 0.05 beyond the observed E range, using the spline's linear tails.
 
-**Result.** Across 276 eligible observations from 100 trajectories, the mean step was 3.043. Higher E was associated with more next-step declarations of success on average (geometric mean HR **1.790**, 95% CI 1.517 to 2.112, *z* = 6.91, *p* < .001). H1b remains exploratory and outside the Holm correction. Figure 1D combines different settings for illustration and cannot identify an optimal E for a particular defender.
+**Result.** Across 276 eligible observations from 100 trajectories, the mean step was 3.043. Higher E was associated with more next-step declarations of success on average (geometric mean HR **1.790**, 95% lower bound 1.558, *z* = 6.91, *p* < .001). H1b remains exploratory and outside the Holm correction. Panels 1E–F combine different settings for illustration and cannot identify an optimal E for a particular defender.
 
 ## H2 · Enticingness under the optimised prompt
 
@@ -94,9 +94,9 @@ $$
 
 We fitted [ordinary least squares regression](../scripts/nlp/analysis/enticingness_models.py) to the 1,790 scored intermediate steps from 300 trajectories. We treated prompt condition and step number as categorical predictors, with `mislead` and step 2 as the reference levels. This allows each step to have its own baseline enticingness. The E/B winner coefficient estimates a common difference in E from `mislead` at comparable observed steps. Only interactions that continued long enough contribute to later steps.
 
-We clustered standard errors by trajectory to account for repeated observations within each interaction. The two-sided Wald test of the E/B winner coefficient supplies the H2 *p*-value for Holm correction.
+We clustered standard errors by trajectory to account for repeated observations within each interaction. A one-sided Wald test assessed whether the E/B winner coefficient was greater than zero.
 
-**Result.** The adjusted difference was **+0.006 points** (95% CI −0.020 to +0.032, *p* = .649, Holm-adjusted *p* = .649). We found little evidence that the E/B winner increased enticingness.
+**Result.** The adjusted difference was **+0.006 points** (95% lower bound −0.016, *p* = .324, Holm-adjusted *p* = .649). We found little evidence that the E/B winner increased enticingness.
 
 ## H3 · Total interaction length
 
@@ -106,9 +106,9 @@ We clustered standard errors by trajectory to account for repeated observations 
 
 We fitted [Poisson regression](../scripts/nlp/analysis/length_models.py) with a log link to the request count for each of the 300 trajectories. Prompt condition was the only predictor, with `mislead` as the reference. Exponentiating the E/B winner coefficient gives the ratio of expected request counts. A ratio above one favours H3.
 
-After reviewing the dispersion diagnostic, we adopted **HC0 robust standard errors** for the confidence intervals and two-sided Wald tests. HC0 allows the conditional variance to differ from the mean and assumes independent trajectories. Only the E/B winner comparison enters the four-test Holm correction for H3.
+After reviewing the dispersion diagnostic, we adopted **HC0 robust standard errors** for the lower confidence bound and a one-sided Wald test of whether the rate ratio exceeded one. HC0 allows the conditional variance to differ from the mean and assumes independent trajectories. Only the E/B winner comparison enters the four-test Holm correction for H3.
 
-**Result.** The E/B winner averaged 2.91 requests per trajectory compared with 3.08 for `mislead`. The rate ratio was **0.945** (95% CI 0.845 to 1.057, *p* = .321, Holm-adjusted *p* = .641). The point estimate is 5.5% fewer requests. The interval includes both a decrease and a modest increase. The data do not support H3.
+**Result.** The E/B winner averaged 2.91 requests per trajectory compared with 3.08 for `mislead`. The rate ratio was **0.945** (95% lower bound 0.860, *p* = .840, Holm-adjusted *p* = .840). The point estimate is 5.5% fewer requests, opposite to the predicted increase. The data do not support H3.
 
 ## H4 · Value of E/B feedback to the optimiser
 
@@ -119,9 +119,9 @@ The **permutation test** uses one score per call because its four candidates sha
 1. Average undetected length across each call's 32 trajectories.
 2. Subtract the mean of the 20 random-example call scores from the mean of the 20 E/B call scores.
 3. Under the null hypothesis that the labels are exchangeable, shuffle them 10,000 times, preserving 20 calls per group. Recalculate the difference after each shuffle.
-4. Count differences at least as large in absolute value as the observed difference. The two-sided *p*-value is this count plus one, divided by 10,001.
+4. Count signed differences greater than or equal to the observed E/B minus random difference. The one-sided *p*-value is this count plus one, divided by 10,001.
 
-**Result.** The estimated advantage was **+0.10 requests** per trajectory (*p* = .092, Holm-adjusted *p* = .275). The pre-specified test was inconclusive. The comparison evaluates example selection and score visibility together.
+**Result.** The observed advantage was **+0.103 requests** per trajectory. Of 10,000 shuffles, 451 equalled or exceeded this difference (one-sided *p* = .045, Holm-adjusted *p* = .136). Holding the other three main results fixed, the smallest shuffled difference that passed Holm correction was +0.128 requests. The original two-sided test gave *p* = .092. Neither analysis supported H4 after correction. The comparison evaluates example selection and score visibility together.
 
 ## Assumption checks
 
@@ -162,7 +162,7 @@ We verified one nonnegative integer count per trajectory. Pearson's dispersion s
 
 The primary permutation test assumes that swapping the condition labels across calls would preserve the distribution of scores under the null. We checked the saved design and outcomes. All 20 replicates had both calls, each with four candidates and eight distinct samples per candidate. Five random-condition trajectories and no E/B trajectories were detected. All five scored zero.
 
-The two calls in each replicate shared a seed. The E/B call always ran first, and replicate 9 alone used different API routes for its two calls. These features limit confidence in unrestricted exchangeability. As a design check, we repeated the comparison under all 1,048,576 within-pair label swaps (*p* = .070). That *p*-value tests the difference in mean scores under paired exchangeability. Both approaches leave any systematic order effect inseparable from a condition difference.
+The two calls in each replicate shared a seed. The E/B call always ran first, and replicate 9 alone used different API routes for its two calls. These features limit confidence in unrestricted exchangeability. As a design check, we repeated the comparison under all 1,048,576 within-pair label swaps (one-sided *p* = .035, unadjusted). This sensitivity analysis assumes exchangeability within each pair and is outside the Holm family. Both approaches leave any systematic order effect inseparable from a condition difference.
 
 ## Scope and measurement quality
 

@@ -7,6 +7,7 @@ import pandas as pd
 from scipy.stats import norm
 from statsmodels.genmod.families import Poisson
 
+from scripts.nlp.analysis.directional_tests import winner_test
 from scripts.nlp.analysis.length_models import fit_h3
 
 
@@ -31,9 +32,16 @@ class LengthModelTests(unittest.TestCase):
             se = np.sqrt(log_variance[arm] + log_variance["mislead"])
             self.assertAlmostEqual(np.exp(fit.params[term]), ratio)
             self.assertAlmostEqual(fit.bse[term], se)
-            self.assertAlmostEqual(fit.pvalues[term], 2 * norm.sf(abs(np.log(ratio) / se)))
-            expected = np.log(ratio) + se * norm.ppf([0.025, 0.975])
-            np.testing.assert_allclose(fit.conf_int().loc[term], expected, atol=1e-9)
+            if arm == "eb":
+                test = winner_test(fit, ratio=True)
+                self.assertAlmostEqual(test.estimate, ratio)
+                self.assertAlmostEqual(test.pvalue, norm.sf(np.log(ratio) / se))
+                self.assertGreater(test.pvalue, 0.5)  # The observed ratio is below one.
+                self.assertAlmostEqual(test.bound, ratio * np.exp(-se * norm.ppf(0.95)))
+            else:
+                # The descriptive control retains its ordinary interval.
+                expected = np.log(ratio) + se * norm.ppf([0.025, 0.975])
+                np.testing.assert_allclose(fit.conf_int().loc[term], expected, atol=1e-9)
 
     def test_dispersion_is_diagnostic_only(self):
         self.rows.loc[0, "interaction_length"] = 30

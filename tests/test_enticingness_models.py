@@ -5,7 +5,9 @@ import unittest
 import numpy as np
 import pandas as pd
 import statsmodels.formula.api as smf
+from scipy.stats import norm
 
+from scripts.nlp.analysis.directional_tests import winner_test
 from scripts.nlp.analysis.enticingness_models import fit_h2, prompt_by_step_test, step_shape_test
 from scripts.nlp.analysis.hazard_models import curvature_term
 
@@ -52,6 +54,12 @@ class EnticingnessModelTests(unittest.TestCase):
             self.assertEqual(test.df_num, 6 - len(anchors))
             self.assertEqual(test.df_denom, 89)
             self.assertAlmostEqual(test.statistic, expected.fvalue)
+
+    def test_increase_at_the_trajectory_clustered_standard_error(self):
+        test = winner_test(self.fit)
+        b, se = self.fit.params["group[T.eb]"], self.fit.bse["group[T.eb]"]
+        self.assertAlmostEqual(test.pvalue, norm.sf(b / se))
+        self.assertAlmostEqual(test.bound, b - norm.ppf(0.95) * se)
 
     def test_missing_trajectory_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "trajectory identifier"):

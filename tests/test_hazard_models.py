@@ -7,6 +7,7 @@ import pandas as pd
 from scipy.interpolate import CubicSpline
 from scipy.stats import norm
 
+from scripts.nlp.analysis.directional_tests import hazard_test
 from scripts.nlp.analysis.hazard_models import (
     TIME_TERM, check_next_events, e_design, fit_h1, fit_h1b,
     hazard_checks, hazard_model, mean_e_contrast,
@@ -61,6 +62,9 @@ class HazardModelTests(unittest.TestCase):
         contrast = mean_e_contrast(self.fit)
         self.assertAlmostEqual(contrast.effect.item(), 0.1 * self.fit.params["E"])
         np.testing.assert_allclose(contrast.conf_int()[0], 0.1 * self.fit.conf_int().loc["E"])
+        result = hazard_test(contrast, alternative="less")
+        self.assertAlmostEqual(result.pvalue, norm.cdf(self.fit.tvalues["E"]))
+        self.assertAlmostEqual(result.bound, np.exp(contrast.conf_int(alpha=0.10)[0, 1]))
 
     def test_h1b_contrast_includes_e_curvature_in_estimate_and_uncertainty(self):
         fit, rows = self.success, self.success_rows
@@ -72,8 +76,10 @@ class HazardModelTests(unittest.TestCase):
         contrast = mean_e_contrast(fit)
         self.assertAlmostEqual(contrast.effect.item(), expected)
         self.assertAlmostEqual(contrast.sd.item(), se)
-        self.assertAlmostEqual(contrast.pvalue.item(), 2 * norm.sf(abs(expected / se)))
-        self.assertNotAlmostEqual(contrast.pvalue.item(), fit.pvalues["E"])
+        result = hazard_test(contrast, alternative="greater")
+        self.assertAlmostEqual(result.pvalue, norm.sf(expected / se))
+        self.assertAlmostEqual(result.bound, np.exp(expected - norm.ppf(0.95) * se))
+        self.assertNotAlmostEqual(result.pvalue, norm.sf(fit.tvalues["E"]))
 
     def test_new_steps_use_training_mean_and_figure_design_updates_interaction(self):
         for fit in (self.fit, self.success):

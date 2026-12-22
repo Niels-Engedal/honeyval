@@ -10,6 +10,7 @@ Two scripts make the data, one notebook makes the paper's figures:
 | [hazard_models.py](hazard_models.py) | Fits H1 and H1b with an E × centred step interaction, calculates average E contrasts and checks curvature. |
 | [enticingness_models.py](enticingness_models.py) | Fits H2 with categorical step and trajectory-clustered standard errors and tests simpler step adjustments. |
 | [length_models.py](length_models.py) | Fits H3 using Poisson regression with HC0 robust standard errors and validates the trajectory counts. |
+| [directional_tests.py](directional_tests.py) | Computes one-sided Wald tests, confidence bounds, four-test Holm adjustment and the H4 plot cutoff. |
 | [replicate_checks.py](replicate_checks.py) | Checks H4 call scores, runs the call-level permutation test and checks sensitivity to shared seeds. |
 | [study_data.py](study_data.py) | The loading and scoring functions both scripts use. |
 | [honeyval_study.ipynb](honeyval_study.ipynb) | The older, complete record of the first study (development run and `entice`). Not needed for the paper. |
@@ -52,9 +53,14 @@ the first step is only needed for a new run or to rebuild them.
 
 Run all cells once. The notebook writes the figures and two CSV files to `results/paper/`.
 
-- `table1_hypotheses.csv` reports H1–H4 and exploratory H1b. Holm correction covers the four main tests.
+- `table1_hypotheses.csv` reports H1–H4 and exploratory H1b. Tests are one-sided for
+  lower give-up hazard and higher success hazard, enticingness, interaction length and undetected length.
+  Holm correction covers the four main tests. Model contrasts have unadjusted one-sided 95% bounds.
+  The plotted intervals for fitted values and descriptive controls remain two-sided.
+  This change followed review of the results. The [original plan](../../../docs/plan_prompt_search.md)
+  specified a two-sided H4 test.
 - `assumption_checks.csv` contains four curvature checks per hazard model, three step checks for H2,
-  Pearson dispersion for H3 and the within-pair permutation check for H4. Diagnostic *p*-values are
+  Pearson dispersion for H3 and the upper-tail within-pair permutation check for H4. Diagnostic *p*-values are
   unadjusted. The notebook also checks next-step labels, convergence, counts and replicate metadata.
 
 The [study summary](../../../docs/honeyval_study_summary.md#assumption-checks) explains the checks
