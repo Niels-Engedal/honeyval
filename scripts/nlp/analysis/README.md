@@ -52,6 +52,13 @@ the first step is only needed for a new run or to rebuild them.
 
 Run all cells once. The notebook writes the figures and two CSV files to `results/paper/`.
 
+- `results_a4.pdf` contains three pages. Figure 1 covers H1 and exploratory H1b. Figure 2
+  shows interaction length (H3, A–B), enticingness (H2, C–D) and the replicate experiment
+  (H4, E–F). Figure 3 groups search diagnostics (A–D) with the separate headroom pilot (E–F).
+- `appendix_a4.pdf` contains two pages of model checks. Figure S1 shows fitted next-step
+  probabilities and calibration for H1 and H1b. Figure S2 compares observed and fitted
+  values for each prompt (H2 and H3). Use Figure 2B and 2D for comparisons with `mislead`.
+  Each main and appendix figure also has its own PDF and PNG.
 - `table1_hypotheses.csv` reports H1–H4 and exploratory H1b. Holm correction covers the four main tests.
 - `assumption_checks.csv` contains four curvature checks per hazard model, three step checks for H2,
   Pearson dispersion for H3 and the within-pair permutation check for H4. Diagnostic *p*-values are

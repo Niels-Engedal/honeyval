@@ -84,7 +84,7 @@ $$
 
 **Hypothesis test.** With a curved E relationship, the association depends on the starting E score as well as the step. At each eligible observation we compared the fitted linear predictors at E + 0.05 and E − 0.05, holding B and step fixed. The comparison includes both the spline and the interaction. We averaged these differences across observations and used a two-sided Wald test of whether that average was zero. Exponentiating the average and its 95% confidence limits gives the geometric mean hazard ratio and its interval for a 0.1-point difference in E. At the two extreme scores, one comparison endpoint extended 0.05 beyond the observed E range, using the spline's linear tails.
 
-**Result.** Across 276 eligible observations from 100 trajectories, the mean step was 3.043. Higher E was associated with more next-step declarations of success on average (geometric mean HR **1.790**, 95% CI 1.517 to 2.112, *z* = 6.91, *p* < .001). H1b remains exploratory and outside the Holm correction. Figure 1D combines different settings for illustration and cannot identify an optimal E for a particular defender.
+**Result.** Across 276 eligible observations from 100 trajectories, the mean step was 3.043. Higher E was associated with more next-step declarations of success on average (geometric mean HR **1.790**, 95% CI 1.517 to 2.112, *z* = 6.91, *p* < .001). H1b remains exploratory and outside the Holm correction. Panels 1E and 1F combine different settings for illustration and cannot identify an optimal E for a particular defender.
 
 ## H2 · Enticingness under the optimised prompt
 
