@@ -173,11 +173,11 @@ The optimiser and the decision model need `OPENROUTER_API_KEY` in the VM's crede
 
 ## Rubric and outputs
 
-Bison and Potato use the same [v5 rubric](decision_questions_v5.json). See the [Potato guide](../../../annotation/potato/JUDGE_VALIDATION.md) for annotation and export.
+Human validation in section 7 uses the fixed V1 sample. The other paper analyses retain their original runs, including V2. Bison and Potato use the same [v5 rubric](decision_questions_v5.json). See the [Potato guide](../../../annotation/potato/JUDGE_VALIDATION.md) for annotation and export.
 
 | Output | Location |
 |---|---|
 | Bison response cache and scores for each run | `results/<RUN or ENTICE_RUN>/analysis/decision_model_baseten-bison-1_decision-questions-v5/` with the default decision model |
 | Comparison tables and plots | `results/<ENTICE_RUN>/analysis/historical_comparison/` |
-| Blinded sheets and local Potato study | `results/<ENTICE_RUN>/analysis/historical_comparison/full_view/v5/` |
+| Original blinded sheets and local Potato study | `results/NLP-LUNA-ENTICE-V1-8th-Dec/analysis/historical_comparison/full_view/v5/` |
 | Shared human ratings | `annotation/potato/ratings/full_view/v5/` |

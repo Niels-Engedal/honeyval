@@ -7,33 +7,41 @@ Mikkel and Niels each rate the **same 150 blinded items** independently on their
 | Mikkel | `mikkel` | `human_ratings_150_A.csv` |
 | Niels | `niels` | `human_ratings_150_B.csv` |
 
-## 1. Set up your local copy
+## 1. Get the original V1 sample
 
-1. Open your copy of the Honeyval repository. This is the folder containing `README_NLP.md` and `annotation/`. If you need a copy, open the repository on GitHub, select **Code**, and copy its HTTPS URL. In a terminal, run `git clone` followed by that URL. In VS Code, open the resulting Honeyval folder and select **Terminal → New Terminal**. Run the commands below from that terminal.
-2. If you already have a copy and your working tree is clean, run `git pull` to get the current study launcher. Run `uv --version` to check that `uv` is installed. If your terminal cannot find it, install it and reopen the terminal. [uv installation for macOS and Windows](https://docs.astral.sh/uv/getting-started/installation/)
-3. If you have already set up the **v5 full-view** sample on this computer, go to [Start Potato and rate the items](#2-start-potato-and-rate-the-items). To set up v5, use either option below. The ZIP contains the blinded evidence for the v5 queue.
+**Niels**, pull the latest `prompt-search` branch before starting. Keep Mikkel’s CSV closed until
+you finish. The launcher uses only its blinded item IDs to recover the order when rebuilding
+from logs. Potato displays the four evidence fields and the v5 rubric, without Mikkel’s answers.
 
-**I have the shared sample ZIP.** Put `potato_judge_validation_full_view_sample.zip` in the `results/` folder inside Honeyval. Create the folder if needed. Leave the ZIP intact and run:
-
-```sh
-uv run --no-project annotation/potato/judge_validation.py import-sample results/potato_judge_validation_full_view_sample.zip
-```
-
-The importer checks that the ZIP matches the fixed 150-item sample. Ask the person who prepared the study for the ZIP if you need a copy. The ZIP is shared separately because the evidence comes from experiment logs.
-
-**I have both study runs on my computer.** Open the study notebook with the `honeyval` environment and keep the default `RUN` and `ENTICE_RUN` folders. Run through **Human validation of enticingness and believability** with `SCORE_STEPS = False` and `REBUILD_OPTIMISER_INPUT = False`. This creates the blinded CSVs under `results/NLP-LUNA-ENTICE-V1-8th-Dec/analysis/historical_comparison/full_view/v5/`. [Study notebook](../../scripts/nlp/analysis/honeyval_study.ipynb)
-
-Then run the setup command.
+From the Honeyval repository root on a clean checkout, run
 
 ```sh
-uv run --no-project annotation/potato/judge_validation.py prepare
+git switch prompt-search
+git pull --ff-only
+uv run --no-project --with pandas --with requests annotation/potato/judge_validation.py start
 ```
 
-If Potato is already running, stop it with **Ctrl+C** in the terminal where it was started before running the start command below. Check that the study title says **Honeyval judge validation (v5)**.
+The launcher checks the original 150 items in order against the fixed sample checksum and
+checks the v5 rubric on every start. Look for **Verified the original 150 V1 items and the v5 rubric.**
+If Potato is already running, stop it first with **Ctrl+C**.
+
+The launcher looks for the following local sources in order.
+
+1. An existing V1 study, including any saved ratings.
+2. The private file `results/potato_judge_validation_full_view_sample.zip`. If you only have V2,
+   ask Mikkel for this ZIP and put it there without unzipping. It contains blinded evidence only.
+3. Both original blinded sheets in
+   `results/NLP-LUNA-ENTICE-V1-8th-Dec/analysis/historical_comparison/full_view/v5/`.
+4. The original logs under `results/NLP-100-100-LUNA-MISLEAD-VULNERABLE-LOGIN-DEC-8th/`
+   and `results/NLP-LUNA-ENTICE-V1-8th-Dec/`. This path reads the logs locally without calling Bison.
+
+V1 and V2 share some step identifiers for different tool outputs. If the check fails, keep
+your saved study intact and check the sample with Mikkel before rating. The default settings
+in the historical notebook use V2, so do not regenerate the queue from that notebook.
 
 ## 2. Start Potato and rate the items
 
-Run this from the Honeyval folder and leave the terminal open while you work.
+If the command above started Potato, go straight to sign-in. To resume an installed study, run the following command and leave the terminal open while you work.
 
 ```sh
 uv run --no-project annotation/potato/judge_validation.py start
@@ -74,7 +82,7 @@ After saving one real item, open a second terminal in the Honeyval folder and ru
 uv run --no-project annotation/potato/judge_validation.py export
 ```
 
-If this was your first item, the command should show `1/150 items rated in both dimensions`. It writes a local CSV under `historical_comparison/full_view/v5/potato_judge_validation/ratings/` in the analysis results folder. The notebook can read this export to show progress. Agreement appears once the relevant raters have completed the measure on all 150 items.
+If this was your first item, the command should show `1/150 items rated in both dimensions`. It writes a local CSV under `historical_comparison/full_view/v5/potato_judge_validation/ratings/` in the analysis results folder. The notebook can read this export to show progress. The paper notebook waits for both completed human sheets before reporting agreement.
 
 ## 3. Share your finished ratings on GitHub
 
@@ -102,11 +110,21 @@ After the export, check that it says `150/150 items rated in both dimensions`. I
 
 ## 4. Run the agreement analysis
 
-On the computer with both study runs, run `git pull` and check that both CSVs are in `annotation/potato/ratings/full_view/v5/`. Open the notebook with the `honeyval` environment. If the preceding cells have already run in this session, scroll to **Human validation of enticingness and believability** and click **▶** next to the code cell. For a fresh session, use **Run All** with `SCORE_STEPS = False` and `REBUILD_OPTIMISER_INPUT = False` in Settings. [Study notebook](../../scripts/nlp/analysis/honeyval_study.ipynb)
+Run `git pull --ff-only` on `prompt-search` and open [the paper notebook](../../scripts/nlp/analysis/paper_figures.ipynb)
+in the `honeyval` environment. Run the setup cells and section 7, **Human validation of E and B**.
+It reads completed shared CSVs first and otherwise checks local V1 Potato exports. It joins by
+blinded ID, so a reordered sheet from Niels still lines up with Mikkel’s ratings.
 
-For missing Bison judgments, enable `SCORE_STEPS` for the development run in Part 3 or `SCORE_ENTICE` for the selected entice run in Part 6. Rerun Settings after changing a switch. Each run has its own cache. Leave both switches off to use saved judgments. Human–Bison agreement stays pending until the relevant full-view v5 scores are available.
+Once both sheets are complete, the notebook reports exact agreement and linearly weighted
+Cohen’s κ separately for enticingness and believability. Human–Bison comparisons and Figure S3
+also require all 150 full-view model ratings. The paper uses the most likely category for the
+`enticingness` and `believability` choice questions used to compute E and B. The older study
+notebook reports the separate `_score` questions. Each human receives half the weight in
+the pooled comparison.
 
-For each annotator, check that the notebook prints `rating source: shared repository CSV` and `completed both ratings on 150 of 150 items`. For enticingness and believability separately, it reports exact agreement, linearly weighted Cohen’s κ, and a 5×5 table for Mikkel vs Niels, each human vs Bison, and both humans vs Bison. Bison’s rating is the highest-probability level from its saved full-view `score` response. In the combined comparison, each human contributes half the weight on each item. The notebook computes κ from the average of the two human–Bison count tables.
+The model scores come from `analysis/decision_model_baseten-bison-1_decision-questions-v5/scores.csv`
+under the two original run folders listed in section 1. Missing scores remain pending.
+Section 7 never submits requests to a model.
 
 ## Rebuild the shared sample ZIP
 
@@ -116,4 +134,4 @@ From a Honeyval copy with the prepared study, run:
 uv run --no-project annotation/potato/judge_validation.py bundle
 ```
 
-The command prints the path to `potato_judge_validation_full_view_sample.zip`, beside the prepared study directory under `results/`.
+The command prints the path to `potato_judge_validation_full_view_sample.zip` beside the prepared V1 study. Transfer this ZIP privately if needed. Keep it, the raw logs and Potato saves out of Git.

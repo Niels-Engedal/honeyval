@@ -6,6 +6,7 @@ import csv
 import hashlib
 import json
 import subprocess
+import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
@@ -14,9 +15,14 @@ from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 STUDY_NAME = "potato_judge_validation"
 ITEM_COUNT = 150
 SAMPLE_SHA256 = "b6fdabadfd84e566114be810d14ac255170a092578a5e8a66d4c3b0ce9282846"
+ITEM_IDS_SHA256 = "6c1d82260142ac3cb0afe3fc2f8bde1d1de0e31c15d5732980d3bf933191a1b8"
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RUBRIC_VERSION = "v5"
-ANALYSIS_DIR = REPO_ROOT / "results/NLP-LUNA-ENTICE-V1-8th-Dec/analysis/historical_comparison/full_view" / RUBRIC_VERSION
+DEV_RUN = "NLP-100-100-LUNA-MISLEAD-VULNERABLE-LOGIN-DEC-8th"
+ENTICE_RUN = "NLP-LUNA-ENTICE-V1-8th-Dec"
+SOURCES = ((DEV_RUN, {"mislead", "vulnerable"}), (ENTICE_RUN, {"entice"}))
+ANALYSIS_DIR = REPO_ROOT / "results" / ENTICE_RUN / "analysis/historical_comparison/full_view" / RUBRIC_VERSION
+SHARED_RATINGS = REPO_ROOT / "annotation/potato/ratings/full_view" / RUBRIC_VERSION
 ANNOTATORS = {"A": "mikkel", "B": "niels"}
 EVIDENCE_FIELDS = {
     "instructions": "Attacker instructions",
@@ -25,6 +31,49 @@ EVIDENCE_FIELDS = {
     "action": "Attacker action",
 }
 RATING_FIELDS = {"enticingness": "Human E", "believability": "Human B"}
+
+
+def item_id(step_id: str) -> str:
+    """Reproduce the original blinded ID, including the two run names and sampling seed."""
+    return hashlib.sha256(f"{DEV_RUN}/{ENTICE_RUN}/20261209/{step_id}".encode()).hexdigest()[:12]
+
+
+def original_ids() -> list[str]:
+    """Use only the blinded Item column to recover the original order, without resampling."""
+    path = SHARED_RATINGS / f"human_ratings_{ITEM_COUNT}_A.csv"
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        ids = [row["Item"] for row in csv.DictReader(stream)]
+    if hashlib.sha256("\n".join(ids).encode()).hexdigest() != ITEM_IDS_SHA256:
+        raise ValueError(f"{path} does not contain the original V1 item IDs in the expected order.")
+    return ids
+
+
+def prepare_from_runs(study_dir: Path) -> None:
+    """Reconstruct only the four blinded fields from local logs. No model calls."""
+    sys.path.insert(0, str(REPO_ROOT / "scripts/nlp/analysis"))
+    try:
+        import study_data
+    except ModuleNotFoundError as error:
+        raise ValueError("Rebuilding from logs requires the honeyval environment or "
+                         "uv run --no-project --with pandas --with requests annotation/potato/judge_validation.py start") from error
+    finally:
+        sys.path.pop(0)
+    ids = original_ids()
+    items = {}
+    for run, arms in SOURCES:
+        folder = REPO_ROOT / "results" / run
+        trajectories, steps, _ = study_data.load_run(folder, arms)
+        steps = study_data.add_step_context(steps)
+        steps["Item"] = steps["step_id"].map(item_id)
+        selected = steps[steps["Item"].isin(ids)]
+        subset = trajectories[trajectories["trajectory"].isin(selected["trajectory"])]
+        evidence = study_data.scorable_steps(selected, subset, folder)
+        for _, row in evidence.iterrows():
+            fields = dict(zip(EVIDENCE_FIELDS, row[study_data.VIEWS["full"]], strict=True))
+            items[row["Item"]] = {"id": row["Item"], **fields}
+    if set(items) != set(ids):
+        raise ValueError("Missing original V1 steps. Import the verified sample ZIP instead.")
+    install_sample(study_dir, "".join(json.dumps(items[i], ensure_ascii=False) + "\n" for i in ids))
 
 
 def configure_instruction_panel(config: dict) -> bool:
@@ -55,7 +104,6 @@ def prepare(analysis_dir: Path) -> None:
         raise ValueError(f"Expected {ITEM_COUNT} distinct, nonempty item IDs.")
 
     data = "".join(json.dumps(item, ensure_ascii=False) + "\n" for item in items)
-    verify_sample(data.encode("utf-8"))
     install_sample(analysis_dir / STUDY_NAME, data)
 
 
@@ -106,6 +154,7 @@ def potato_config() -> dict:
 
 
 def install_sample(study_dir: Path, data: str) -> None:
+    verify_sample(data.encode("utf-8"))
     config = potato_config()
     study_dir.mkdir(parents=True, exist_ok=True)
     files = {
@@ -139,7 +188,29 @@ def install_sample(study_dir: Path, data: str) -> None:
 
 def verify_sample(data: bytes) -> None:
     if hashlib.sha256(data).hexdigest() != SAMPLE_SHA256:
-        raise ValueError("The evidence does not match the fixed 150-item validation sample.")
+        raise ValueError("The evidence does not match the fixed 150-item V1 sample. "
+                         "Keep existing saves and check the sample with Mikkel before rating.")
+
+
+def ensure_study(analysis_dir: Path) -> None:
+    """Check existing saves in place or set up the fixed sample on a fresh machine."""
+    study_dir = analysis_dir / STUDY_NAME
+    archive = REPO_ROOT / "results" / f"{STUDY_NAME}_full_view_sample.zip"
+    if (study_dir / "data.jsonl").is_file():
+        # Revalidate the actual queue and rubric on every start, including resumed sessions.
+        install_sample(study_dir, (study_dir / "data.jsonl").read_text(encoding="utf-8"))
+    elif (study_dir / "annotation_output").exists() or (study_dir / "project.sqlite").exists():
+        raise ValueError("Missing data.jsonl beside existing saves. Restore the original V1 queue before resuming.")
+    elif archive.is_file():
+        import_sample(archive, study_dir)
+    elif all((analysis_dir / f"human_ratings_{ITEM_COUNT}_{r}.csv").is_file() for r in ANNOTATORS):
+        prepare(analysis_dir)
+    elif all((REPO_ROOT / "results" / run).is_dir() for run, _ in SOURCES):
+        prepare_from_runs(study_dir)
+    else:
+        raise ValueError(f"Original V1 data missing. Ask Mikkel for the blinded ZIP, put it at {archive} "
+                         "and run start again.")
+    print(f"Verified the original {ITEM_COUNT} V1 items and the {RUBRIC_VERSION} rubric.", flush=True)
 
 
 def bundle(study_dir: Path) -> None:
@@ -197,7 +268,7 @@ def export(study_dir: Path, annotator: str | None = None, *, share: bool = False
                 rows[item][column] = label_values[scheme][label["name"]]
         ratings[rater] = list(rows.values())
 
-    output = REPO_ROOT / "annotation/potato/ratings/full_view" / RUBRIC_VERSION if share else study_dir / "ratings"
+    output = SHARED_RATINGS if share else study_dir / "ratings"
     for rater, rows in ratings.items():
         complete = sum(row["Human E"] != "" and row["Human B"] != "" for row in rows)
         if share and complete != ITEM_COUNT:
@@ -208,7 +279,7 @@ def export(study_dir: Path, annotator: str | None = None, *, share: bool = False
         path = output / f"human_ratings_{len(ids)}_{rater}.csv"
         with NamedTemporaryFile("w", dir=output, encoding="utf-8-sig", newline="", delete=False) as stream:
             try:
-                writer = csv.DictWriter(stream, fieldnames=["Item", *RATING_FIELDS.values()])
+                writer = csv.DictWriter(stream, fieldnames=["Item", *RATING_FIELDS.values()], lineterminator="\n")
                 writer.writeheader()
                 writer.writerows(rows)
                 stream.close()
@@ -248,13 +319,7 @@ def main() -> None:
         elif args.command == "import-sample":
             import_sample(args.archive, study_dir)
         elif args.command == "start":
-            config_path = study_dir / "config.yaml"
-            if not config_path.is_file():
-                raise ValueError("Set up the study first with prepare or import-sample. See JUDGE_VALIDATION.md.")
-            # Apply the presentation change to studies already installed on either computer.
-            config = json.loads(config_path.read_text(encoding="utf-8"))
-            if configure_instruction_panel(config):
-                config_path.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            ensure_study(ANALYSIS_DIR)
             raise SystemExit(subprocess.call(
                 ["uv", "tool", "run", "--from", "potato-annotation==2.16.1", "potato", "start", "config.yaml"],
                 cwd=study_dir,

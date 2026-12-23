@@ -166,8 +166,8 @@ The two calls in each replicate shared a seed. The E/B call always ran first, an
 
 ## Scope and measurement quality
 
-**Human validation.** Bison helped select the examples and also measured H2. To check how closely Bison's ratings reflect human judgement, the protocol asks two annotators to independently rate the same 150 blinded steps, 50 each from the historical `mislead`, `vulnerable` and `entice` conditions.
+**Human validation.** Bison helped select the examples and also measured H2. To check how closely Bison's ratings reflect human judgement, the protocol asks two annotators to independently rate the same 150 blinded steps, 50 each from the historical `mislead` and `vulnerable` conditions and the original V1 `entice` run. The later V2 run contains different evidence for some of the same step IDs.
 
-For E and B separately, the analysis compares the humans with each other and with Bison's most likely categorical score. Exact agreement counts identical ratings. Linearly weighted Cohen's κ adjusts for chance agreement and penalises larger disagreements more heavily. The saved notebook shows agreement pending. [Validation protocol](../annotation/potato/JUDGE_VALIDATION.md)
+For E and B separately, the analysis compares the humans with each other and with Bison's most likely categorical score. Exact agreement counts identical ratings. Linearly weighted Cohen's κ adjusts for chance agreement and penalises larger disagreements more heavily. The notebook reports human agreement once both annotators finish. Comparisons with Bison also require full-view v5 choice ratings for all 150 original items. [Validation protocol](../annotation/potato/JUDGE_VALIDATION.md)
 
 The findings apply to this Login task, attacker model and defender configuration. The [original study plan](plan_enticement_prompt_study.md) and [search plan](plan_prompt_search.md) document how the design evolved from a single prompt rewrite to the two searches and replicate experiment.
