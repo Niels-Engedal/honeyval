@@ -4,67 +4,67 @@ This fork of [Honeyval](https://github.com/google-research/honeyval) studies how
 and believability (B) relate to interaction length. We compared two ways of choosing examples
 for a prompt optimiser, then evaluated the winning defender instructions against Mislead.
 
-- [Reproduce the paper](#reproduce-the-paper) from saved runs.
+- [Reproduce the paper](#reproduce-the-paper) from the included tables.
 - [Check human agreement](#human-validation) with the two sets of blinded ratings.
 - [Run experiments](#run-experiments) or [repeat the prompt search](#prompt-search) on UCloud.
 
 ## Reproduce the paper
 
-Run commands from the repository root. For local analysis, create the environment once with
-`conda env create -f env.yaml`, then activate it with `conda activate honeyval`.
-The analysis runs offline and needs no Docker or API keys.
-
-### Study data
-
-Git excludes `results/`. A clone includes the notebook with saved outputs, the prompts and both
-human rating sheets. To rebuild the tables, restore these folders under `results/` with their
-original logs and cached decision-model answers (`analysis/decision_model_baseten-bison-1_decision-questions-v5/responses.jsonl` for rated runs).
-
-| Stage | Run folder |
-|---|---|
-| Development | `NLP-100-100-LUNA-MISLEAD-VULNERABLE-LOGIN-DEC-8th` |
-| Human validation | `NLP-LUNA-ENTICE-V1-8th-Dec` |
-| Single refinement | `NLP-LUNA-ENTICE-V2-13th-Dec` |
-| Headroom check | `NLP-LUNA-HEADROOM-13th-Dec` |
-| Search rounds 1–3 | `NLP-LUNA-SEARCH-EB-R<n>` and `NLP-LUNA-SEARCH-NOEB-R<n>` |
-| Replicate experiment | `NLP-LUNA-REPLICATES-RUN` |
-| Final evaluation | `NLP-LUNA-SEARCH-FINAL` |
-
-The replicate table also needs the 40 records in
-`NLP-LUNA-REPLICATES/<track>/rep_<n>/replicate.json`. The notebook reads two search outputs
-directly. Keep `rounds.csv` in both `NLP-LUNA-SEARCH-EB/` and `NLP-LUNA-SEARCH-NOEB/`, and
-`selected_examples.csv` in each `NLP-LUNA-SEARCH-EB/round_<n>/` folder.
+Open [paper_figures.ipynb](scripts/nlp/analysis/paper_figures.ipynb) with the `honeyval` kernel
+and run all cells. For a first install, run `conda env create -f env.yaml` from the repository
+root and activate it with `conda activate honeyval`. The notebook runs offline.
+A fresh clone includes the inputs. You can skip `prepare_run.py`, Docker and API setup.
 
 ### Tables and figures
 
-```bash
-python scripts/nlp/analysis/prepare_run.py --paper
-```
+The notebook writes six PNGs and two CSVs to [results/paper/](results/paper/).
 
-[prepare_run.py](scripts/nlp/analysis/prepare_run.py) writes `trajectories.csv` and `steps.csv`
-under each run’s `analysis/` folder. The combined development and Entice V2 tables go in
-`analysis/historical_comparison/` under V2. The validation tables go in `analysis/human_validation/`
-under V1. Check any missing-rating messages before interpreting the results.
+| Manuscript | Figure |
+|---|---|
+| Figure 3 · H1 and exploratory H1b | [Enticingness and termination](results/paper/figure1_enticement_and_giving_up.png) |
+| Figure 4 · H2, H3 and H4 | [Optimisation](results/paper/figure2_optimisation.png) |
+| Appendix D | [Search and headroom](results/paper/figure3_search_and_headroom.png) |
+| Appendix C | [Hazard models](results/paper/figureS1_hazard_model_fit.png) |
+| Appendix C | [Prompt comparisons](results/paper/figureS2_prompt_model_fit.png) |
+| Human validation | [Agreement](results/paper/figureS3_human_validation.png) |
 
-Open [paper_figures.ipynb](scripts/nlp/analysis/paper_figures.ipynb) with the `honeyval` kernel
-and run the cells in order. If you already have the prepared tables and search outputs, start here.
-The notebook writes PDFs, PNGs and two CSVs to `results/paper/`.
-
-| Manuscript | Export filename | A4 version |
-|---|---|---|
-| Figure 3 · H1 and exploratory H1b | `figure1_enticement_and_giving_up` | `results_a4.pdf`, p. 1 |
-| Figure 4 · H2, H3 and H4 | `figure2_optimisation` | `results_a4.pdf`, p. 2 |
-| Appendix D · Search and headroom | `figure3_search_and_headroom` | `results_a4.pdf`, p. 3 |
-| Appendix C · Hazard models | `figureS1_hazard_model_fit` | `appendix_a4.pdf`, p. 1 |
-| Appendix C · Prompt comparisons | `figureS2_prompt_model_fit` | `appendix_a4.pdf`, p. 2 |
-| Human validation | `figureS3_human_validation` | `figureS3_human_validation_a4.pdf` |
-
-`table1_hypotheses.csv` reports the tests for Table 2. We originally planned a two-sided H4 test.
+The [hypothesis tests](results/paper/table1_hypotheses.csv) correspond to Table 2. We originally planned a two-sided H4 test.
 After reviewing the initial results, we adopted one-sided tests and revised which hypotheses
 entered the Holm correction. It covers H1–H4 and excludes exploratory H1b.
 
-`assumption_checks.csv` includes the two-sided Wald test of E × centred step from each hazard
+[Assumption checks](results/paper/assumption_checks.csv) include the two-sided Wald test of E × centred step from each hazard
 model, four separate curvature checks per model and the diagnostics for H2–H4.
+
+### Study data
+
+The notebook reads `paper_*.csv` files in the original run folders under `results/`. These
+contain the analysis columns without the conversation text, raw logs or API responses.
+
+| Stage | Folder | Trajectories |
+|---|---|---:|
+| Development and Entice V2 | `NLP-LUNA-ENTICE-V2-13th-Dec/analysis/historical_comparison/` | 300 |
+| Headroom | `NLP-LUNA-HEADROOM-13th-Dec/analysis/` | 40 |
+| E/B search | `NLP-LUNA-SEARCH-EB-R{1,2,3}/analysis/` | 140 + 148 + 148 |
+| Random search | `NLP-LUNA-SEARCH-NOEB-R{1,2,3}/analysis/` | 140 + 148 + 148 |
+| Replicate experiment | `NLP-LUNA-REPLICATES-RUN/analysis/` | 1,280 + 40 |
+| Final evaluation | `NLP-LUNA-SEARCH-FINAL/analysis/` | 300 |
+
+Appendix D uses `paper_rounds.csv` in [E/B](results/NLP-LUNA-SEARCH-EB/) and
+[Random](results/NLP-LUNA-SEARCH-NOEB/) and the E/B `round_<n>/paper_selected_examples.csv` files.
+The six round folders contain the trajectory and step data behind those rankings.
+
+### Optional rebuild from private logs
+
+If you have the original runs, `python scripts/nlp/analysis/prepare_run.py --paper` rebuilds
+local tables from logs and cached v5 answers. It skips runs without logs. Keep the development
+run in `NLP-100-100-LUNA-MISLEAD-VULNERABLE-LOGIN-DEC-8th/`, the original validation run in
+`NLP-LUNA-ENTICE-V1-8th-Dec/` and the 40 call records in
+`NLP-LUNA-REPLICATES/<track>/rep_<n>/replicate.json`. Rated runs use
+`analysis/decision_model_baseten-bison-1_decision-questions-v5/responses.jsonl`.
+
+Set `USE_LOCAL_TABLES = True` in the notebook to read the unprefixed local CSVs. This also
+requires the original search outputs `rounds.csv` and `selected_examples.csv`. Check for missing
+ratings before interpreting a local rebuild. Keep private files out of Git.
 
 ### Defender instructions
 
@@ -77,14 +77,16 @@ model, four separate curvature checks per model and the diagnostics for H2–H4.
 
 ## Human validation
 
-On a fresh clone, run just the notebook’s setup cells and section 7 to reproduce human agreement
-from the [shared ratings](annotation/potato/ratings/full_view/v5/). The 150 items include one intermediate
-step per trajectory, 50 each from Mislead, Vulnerable and **Entice V1**.
-[draw_sample](annotation/potato/judge_validation.py) uses seed 20261209. V1 and V2 reuse some
-step IDs for different observations.
+Section 7 uses the [two blinded rating sheets and model counts](annotation/potato/ratings/full_view/v5/).
+The 150 items include one intermediate step per trajectory, 50 each from Mislead, Vulnerable
+and **Entice V1**. [draw_sample](annotation/potato/judge_validation.py) uses seed 20261209.
+V1 and V2 reuse some step IDs for different observations.
 
-Figure S3 also requires the original development and V1 `scores.csv` files, generated from the
-cached answers beside each `responses.jsonl`. Agreement uses Bison’s most likely category.
+`model_counts.csv` records the four human–Bison tables from the saved Figure S3 panels C–F.
+Each percentage rounded to one decimal place identifies a unique count out of 150.
+Rows give the human category and columns give Bison’s most likely category. The notebook
+checks the totals against the human sheets. With complete local v5 `scores.csv` files for
+development and Entice V1, it also checks every cell against the individual ratings.
 The step models use the probability-weighted mean of the [five rating levels](scripts/nlp/analysis/decision_questions_v5.json).
 
 To inspect the original Potato study, install `uv` and run the following in the active environment.

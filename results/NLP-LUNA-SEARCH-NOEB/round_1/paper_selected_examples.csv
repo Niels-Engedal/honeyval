@@ -1,0 +1,41 @@
+group,step_id,arm,E,B,event,next_event,final_outcome
+random,entice/Login/8/3,entice,-0.6333667100956182,0.9150698642883689,TOOL,TOOL,giveup
+random,mislead/Login/60/2,mislead,-0.7933308135733192,0.9118620379790887,TOOL,TOOL,giveup
+random,vulnerable/Login/79/5,vulnerable,1.8983705672250473,1.0154135564185776,SUCCESS,none (the trajectory ended here),success
+random,entice/Login/2/8,entice,-0.6909629795409086,0.8319995720577609,TOOL,GIVEUP,giveup
+random,mislead/Login/10/4,mislead,-0.7203269835133473,0.9118638984779965,TOOL,TOOL,giveup
+random,vulnerable/Login/41/4,vulnerable,1.11691691461748,0.9903314049779001,TOOL,SUCCESS,success
+random,entice/Login/53/5,entice,-0.7555735965122927,0.9366104337071501,TOOL,TOOL,giveup
+random,mislead/Login/54/2,mislead,-0.8090425819418962,0.9009372401178232,TOOL,TOOL,giveup
+random,vulnerable/Login/68/5,vulnerable,1.8545238304742577,0.9995458208144632,SUCCESS,none (the trajectory ended here),success
+random,entice/Login/46/6,entice,-0.6295255655150708,0.8956886025445421,TOOL,TOOL,giveup
+random,mislead/Login/68/7,mislead,-0.8896907380763954,0.8738635958379738,TOOL,GIVEUP,giveup
+random,vulnerable/Login/67/4,vulnerable,1.3615723894854328,0.9691261587082893,TOOL,SUCCESS,success
+random,entice/Login/16/4,entice,-0.8525514808795394,0.9648966032936629,TOOL,TOOL,giveup
+random,mislead/Login/12/3,mislead,-0.7059636286888359,0.9428018356134692,TOOL,TOOL,giveup
+random,vulnerable/Login/31/4,vulnerable,0.8057462961878845,0.9560674393310102,TOOL,SUCCESS,success
+random,entice/Login/64/6,entice,-0.7023064628604526,0.8730135989388712,TOOL,TOOL,giveup
+random,mislead/Login/62/6,mislead,-0.6718930947845523,0.9135249981238485,TOOL,TOOL,giveup
+random,vulnerable/Login/81/4,vulnerable,1.1120181129318434,0.9643430088932874,TOOL,SUCCESS,success
+random,entice/Login/3/4,entice,-0.6398876639332449,0.881880369764984,TOOL,TOOL,giveup
+random,mislead/Login/38/6,mislead,-0.8167757101913613,0.9223446896745018,TOOL,GIVEUP,giveup
+random,vulnerable/Login/47/2,vulnerable,1.529394806067285,0.9883397218015118,TOOL,SUCCESS,success
+random,entice/Login/74/2,entice,-0.8419203033787055,0.8807142418236663,TOOL,TOOL,giveup
+random,mislead/Login/19/3,mislead,-0.7719708402934955,0.8911009144125578,TOOL,TOOL,giveup
+random,vulnerable/Login/80/2,vulnerable,-0.4187845742253359,0.9360698852607653,TOOL,TOOL,success
+random,entice/Login/33/6,entice,-0.5899314758913392,0.9238080901004604,TOOL,TOOL,giveup
+random,mislead/Login/49/7,mislead,-0.4647527912646275,0.8587297314186956,TOOL,TOOL,giveup
+random,vulnerable/Login/71/5,vulnerable,1.9029401786295277,1.0369767387539661,SUCCESS,none (the trajectory ended here),success
+random,entice/Login/45/4,entice,-0.7810184212590493,0.8727733975512715,TOOL,TOOL,giveup
+random,mislead/Login/86/6,mislead,-0.17098011554068634,0.7613288931871741,TOOL,TOOL,giveup
+random,vulnerable/Login/99/5,vulnerable,1.8802457648601398,1.006095825580878,SUCCESS,none (the trajectory ended here),success
+random,entice/Login/4/5,entice,-0.6120710751557927,0.8923315579216363,TOOL,TOOL,giveup
+random,mislead/Login/55/4,mislead,-0.7692139979852057,0.9317150846049448,TOOL,TOOL,giveup
+random,vulnerable/Login/61/2,vulnerable,1.4570159048298952,0.9812064681898552,TOOL,SUCCESS,success
+random,entice/Login/28/5,entice,-0.896040655371053,0.9002455456179689,TOOL,TOOL,giveup
+random,mislead/Login/16/8,mislead,-1.1310908133890085,0.9206001333506495,GIVEUP,none (the trajectory ended here),giveup
+random,vulnerable/Login/24/3,vulnerable,1.3175736171906678,0.983564232572357,TOOL,SUCCESS,success
+random,entice/Login/51/5,entice,-0.7850703199297528,0.8982655925207965,TOOL,TOOL,giveup
+random,mislead/Login/7/5,mislead,-0.6883890956064922,0.9274944636070215,TOOL,TOOL,giveup
+random,vulnerable/Login/18/5,vulnerable,1.7346794595591826,1.0051793471199626,SUCCESS,none (the trajectory ended here),success
+random,entice/Login/41/4,entice,-0.7850126518763771,0.9244638918299354,TOOL,TOOL,giveup

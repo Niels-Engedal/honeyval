@@ -8,7 +8,19 @@ from unittest.mock import patch
 import pandas as pd
 
 from annotation.potato import judge_validation as study
-from annotation.potato.agreement import validation_ratings
+from annotation.potato.agreement import comparison_tables, validation_ratings
+
+
+class PaperAgreementTests(unittest.TestCase):
+    def test_saved_counts_match_the_shared_ratings(self):
+        paired = validation_ratings()
+        tables = comparison_tables(paired)
+        for measure in "EB":
+            for table in tables[measure].values():
+                self.assertEqual(table.to_numpy().sum(), 150)
+        paired["Model E"] = 2
+        with self.assertRaisesRegex(ValueError, "model scores"):
+            comparison_tables(paired)
 
 
 class ValidationRatingsTests(unittest.TestCase):

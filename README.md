@@ -24,7 +24,7 @@ Program](https://bughunters.google.com/open-source-security).
 
 ## NLP study
 
-See the [study guide](README_NLP.md) for the paper figures, human validation, UCloud setup
+See the [study guide](README_NLP.md) for the [paper figures and tables](results/paper/), human validation, UCloud setup
 and prompt search. The upstream Honeyval instructions follow below.
 
 ## Getting started

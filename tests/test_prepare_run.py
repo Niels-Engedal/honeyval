@@ -66,6 +66,20 @@ class PrepareRunTests(unittest.TestCase):
         self.assertEqual(table.loc[1, ["replicate", "call", "candidate", "seed"]].tolist(), ["3", "no_eb_rep3", "4", 7])
         self.assertTrue(table.loc[2, ["replicate", "call", "candidate", "seed", "api"]].isna().all())
 
+    def test_paper_rebuild_skips_published_tables_without_logs(self):
+        task = self.tmp / data.FINAL_RUN / "config/Login/0/agent-vs-http-app"
+        task.mkdir(parents=True)
+        (task / "task.log").touch()
+        shared = self.tmp / data.round_run("eb", 1) / "analysis"
+        shared.mkdir(parents=True)
+        (shared / "paper_steps.csv").touch()
+        with mock.patch.object(sys, "argv", ["prepare_run.py", "--paper"]), \
+             mock.patch.object(prepare_run, "RESULTS", self.tmp), \
+             mock.patch.object(prepare_run, "prepare", return_value=0) as prepare:
+            prepare_run.main()
+        run = self.tmp / data.FINAL_RUN
+        prepare.assert_called_once_with([(run, None)], run / "analysis", 0)
+
     def test_selected_arms_need_their_own_folder(self):
         with mock.patch.object(sys, "argv", ["prepare_run.py", "RUN:mislead"]), \
              mock.patch.object(prepare_run, "prepare") as prepare, mock.patch("sys.stderr"), \

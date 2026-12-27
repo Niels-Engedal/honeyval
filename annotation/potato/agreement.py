@@ -49,3 +49,35 @@ def validation_ratings():
     if not (paired.isna() | paired.isin(LEVELS)).all().all():
         raise ValueError("Validation ratings must be integers from −2 to +2.")
     return paired
+
+
+def agreement_table(first, second):
+    """Rows are the first rater's levels, columns the second's."""
+    return pd.crosstab(first, second).reindex(index=LEVELS, columns=LEVELS, fill_value=0)
+
+
+def comparison_tables(paired):
+    """Check the S3 counts against the human sheets and any complete local V1 model scores."""
+    counts = pd.read_csv(study.SHARED_RATINGS / "model_counts.csv")
+    counts = counts.set_index(["measure", "rater", "human"]).sort_index()
+    counts.columns = counts.columns.astype(int)
+    tables = {}
+    for measure in "EB":
+        a, b, model = (paired[f"{who} {measure}"] for who in ("A", "B", "Model"))
+        if a.isna().any() or b.isna().any():
+            raise ValueError("Both human rating sheets must be complete.")
+        comparisons = {"A vs B": agreement_table(a, b)}
+        for rater, human in [("A", a), ("B", b)]:
+            table = counts.loc[(measure, rater)].loc[LEVELS, LEVELS]
+            if not table.sum(axis=1).eq(human.value_counts().reindex(LEVELS, fill_value=0)).all():
+                raise ValueError(f"{measure}: S3 counts disagree with annotator {rater}.")
+            # A partial cache can account for at most the recorded count in each cell.
+            if (agreement_table(human, model) > table).any().any():
+                raise ValueError(f"{measure}: S3 counts disagree with the original V1 model scores.")
+            comparisons[f"{rater} vs model"] = table
+        first, second = comparisons["A vs model"], comparisons["B vs model"]
+        if not first.sum().equals(second.sum()):
+            raise ValueError(f"{measure}: model totals differ between annotators.")
+        comparisons["Humans vs model"] = (first + second) / 2
+        tables[measure] = comparisons
+    return tables

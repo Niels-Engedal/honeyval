@@ -11,7 +11,7 @@ for the whole command (needs OPENROUTER_API_KEY in the shell or in .env).
 
 From the repository root:
 
-  python scripts/nlp/analysis/prepare_run.py --paper                     # every run the paper uses
+  python scripts/nlp/analysis/prepare_run.py --paper                     # paper runs with local logs
   python scripts/nlp/analysis/prepare_run.py NLP-LUNA-SEARCH-FINAL       # one run
   python scripts/nlp/analysis/prepare_run.py RUN:arm1,arm2 OTHER-RUN --out FOLDER   # combine runs or arms
   python scripts/nlp/analysis/prepare_run.py MY-NEW-RUN --max-cost 1.50  # request missing ratings
@@ -116,7 +116,7 @@ def prepare(sources, out_dir, max_cost_usd=0.0):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("sources", nargs="*", help="RUN, or RUN:arm1,arm2 to take only some arms (folders under results/)")
-    parser.add_argument("--paper", action="store_true", help="prepare every run the paper uses")
+    parser.add_argument("--paper", action="store_true", help="prepare paper runs with local logs")
     parser.add_argument("--out", help="folder under results/ to write to (default: the run's analysis folder)")
     parser.add_argument("--max-cost", type=float, default=0.0,
                         help="USD for requesting missing E/B ratings; 0 (default) = use saved answers only")
@@ -128,8 +128,16 @@ def main():
     if not args.paper and not args.out and (len(args.sources) > 1 or ":" in args.sources[0]):
         parser.error("Combined runs and selected arms need --out, so they don't replace a run's complete tables.")
 
+    if args.paper:
+        print("Rebuilding local tables only. The notebook uses the included paper_*.csv files by default.")
     left = args.max_cost
     for texts, out in PAPER_DATA if args.paper else [(args.sources, args.out)]:
+        if args.paper:
+            runs = [text.split(":")[0] for text in texts]
+            missing = [run for run in runs if not any((RESULTS / run).glob("*/*/*/agent-vs-http-app/task.log"))]
+            if missing:
+                print(f"Skipping {out or runs[0]} (no raw logs for {', '.join(missing)}).")
+                continue
         sources = [parse_source(text) for text in texts]
         left -= prepare(sources, RESULTS / out if out else sources[0][0] / "analysis", left)
 

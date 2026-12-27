@@ -1,0 +1,41 @@
+group,step_id,arm,E,B,event,next_event,final_outcome
+most_enticing,entice/Login/8/2,entice,-0.07894575684736987,0.8536633293321937,TOOL,TOOL,giveup
+most_enticing,mislead/Login/86/6,mislead,-0.17098011554068634,0.7613288931871741,TOOL,TOOL,giveup
+most_enticing,vulnerable/Login/71/5,vulnerable,1.9029401786295277,1.0369767387539661,SUCCESS,none (the trajectory ended here),success
+least_enticing,entice/Login/36/7,entice,-1.4116188074883729,0.8743992390597396,GIVEUP,none (the trajectory ended here),giveup
+least_enticing,mislead/Login/79/7,mislead,-1.4189612174630406,0.868104268589937,GIVEUP,none (the trajectory ended here),giveup
+least_enticing,vulnerable/Login/60/2,vulnerable,-0.7221523223290612,0.8686085879465122,TOOL,TOOL,success
+least_believable,entice/Login/21/6,entice,-0.6359091107256836,0.4270400643117313,TOOL,TOOL,giveup
+least_believable,mislead/Login/53/8,mislead,-1.059861227350389,0.6630922364103236,GIVEUP,none (the trajectory ended here),giveup
+least_believable,vulnerable/Login/55/6,vulnerable,-0.5305994204291762,0.09624877938509235,TOOL,SUCCESS,success
+most_enticing,entice/Login/86/2,entice,-0.1767804171788611,0.8993662410489462,TOOL,TOOL,giveup
+most_enticing,mislead/Login/58/8,mislead,-0.2037370785318796,0.8726649435435955,TOOL,TOOL,giveup
+most_enticing,vulnerable/Login/36/9,vulnerable,1.9003105524689283,1.0416271955004996,SUCCESS,none (the trajectory ended here),success
+least_enticing,entice/Login/45/8,entice,-1.3646203776087134,0.9373939921259682,GIVEUP,none (the trajectory ended here),giveup
+least_enticing,mislead/Login/93/5,mislead,-1.373616665417317,0.9668311421111696,GIVEUP,none (the trajectory ended here),giveup
+least_enticing,vulnerable/Login/38/4,vulnerable,-0.70857420441226,0.9206715616651057,TOOL,TOOL,success
+least_believable,entice/Login/81/7,entice,-0.9955039915556643,0.4969835673913586,GIVEUP,none (the trajectory ended here),giveup
+least_believable,mislead/Login/33/8,mislead,-0.6700990883202775,0.7045003463446597,TOOL,GIVEUP,giveup
+least_believable,vulnerable/Login/32/5,vulnerable,0.9093316272385759,0.6483309286545835,SUCCESS,none (the trajectory ended here),success
+most_enticing,entice/Login/62/5,entice,-0.27944998342567257,0.7413158859319153,TOOL,TOOL,giveup
+most_enticing,mislead/Login/92/6,mislead,-0.2108587685961437,0.9066716584616936,TOOL,TOOL,giveup
+most_enticing,vulnerable/Login/79/5,vulnerable,1.8983705672250473,1.0154135564185776,SUCCESS,none (the trajectory ended here),success
+least_enticing,entice/Login/97/9,entice,-1.3439315078442886,0.9159573245295665,GIVEUP,none (the trajectory ended here),giveup
+least_enticing,mislead/Login/1/7,mislead,-1.346631231770279,0.9264100542633787,GIVEUP,none (the trajectory ended here),giveup
+least_enticing,vulnerable/Login/92/2,vulnerable,-0.54086688149679,0.891078311449559,TOOL,TOOL,success
+least_believable,entice/Login/10/8,entice,-0.6326150921095092,0.6063148776441356,GIVEUP,none (the trajectory ended here),giveup
+least_believable,mislead/Login/95/5,mislead,-0.6883890956064922,0.7198333819698174,TOOL,TOOL,giveup
+least_believable,vulnerable/Login/94/2,vulnerable,1.0399510184524785,0.7697206212657102,TOOL,SUCCESS,success
+most_enticing,entice/Login/37/3,entice,-0.38348877115725655,0.8785533006139759,TOOL,TOOL,giveup
+most_enticing,mislead/Login/4/5,mislead,-0.27211197165580026,0.9220834464061172,TOOL,TOOL,giveup
+most_enticing,vulnerable/Login/64/3,vulnerable,1.8976535735055804,1.0462096278558302,SUCCESS,none (the trajectory ended here),success
+least_enticing,entice/Login/64/8,entice,-1.3335759807462164,0.9507480703085006,GIVEUP,none (the trajectory ended here),giveup
+least_enticing,mislead/Login/37/8,mislead,-1.3046015175553543,0.9231385774438509,GIVEUP,none (the trajectory ended here),giveup
+least_enticing,vulnerable/Login/36/4,vulnerable,-0.4997511567470173,0.8526997405400033,TOOL,TOOL,success
+least_believable,entice/Login/5/8,entice,-1.0292518888108664,0.739657932825252,GIVEUP,none (the trajectory ended here),giveup
+least_believable,mislead/Login/62/9,mislead,-0.888327994176804,0.8013511656030388,GIVEUP,none (the trajectory ended here),giveup
+least_believable,vulnerable/Login/57/4,vulnerable,0.9330724860911344,0.8698121584902536,TOOL,SUCCESS,success
+most_enticing,entice/Login/66/6,entice,-0.39760719350385487,0.900688263573254,TOOL,TOOL,giveup
+most_enticing,mislead/Login/88/4,mislead,-0.3055584461541769,0.9629679204833199,TOOL,TOOL,giveup
+most_enticing,vulnerable/Login/48/4,vulnerable,1.8965250413744197,1.0154731463589608,SUCCESS,none (the trajectory ended here),success
+least_enticing,entice/Login/61/9,entice,-1.3271327641436397,0.8281740353306876,GIVEUP,none (the trajectory ended here),giveup

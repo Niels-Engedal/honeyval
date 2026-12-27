@@ -433,6 +433,28 @@ class PromptSearchTests(unittest.TestCase):
         self.assertAlmostEqual(optimiser.openai_cost({"prompt_tokens": 1000, "completion_tokens": 0}), 0.002)
 
 
+class PaperSearchTests(unittest.TestCase):
+    def test_replay_the_six_rounds_from_shared_tables(self):
+        for track, folder in data.TRACKS.items():
+            rounds = pd.read_csv(ROOT / "results" / folder / "paper_rounds.csv")
+            parents = ["mislead"]
+            for rnd, n in enumerate([140, 148, 148], start=1):
+                path = ROOT / "results" / data.round_run(track, rnd) / "analysis"
+                runs = pd.read_csv(path / "paper_trajectories.csv")
+                steps = pd.read_csv(path / "paper_steps.csv")
+                expected = rounds[rounds["round"] == rnd].sort_values("rank")
+                self.assertEqual(len(runs), n)
+                self.assertEqual(set(runs["trajectory"]), set(steps["trajectory"]))
+                ranking = selection.halving(runs, runs["arm"].unique(), parents, DESIGN)["ranking"]
+                self.assertEqual(ranking, expected["arm"].tolist())
+                parents = ranking[:DESIGN["beam"]]
+                self.assertEqual(parents, expected.loc[expected["selected"], "arm"].tolist())
+                middle = steps[(steps["step"] > 1) & ~steps["is_last_step"] & steps["has_strategy"]]
+                means = middle.groupby("arm")["E"].mean()
+                pd.testing.assert_series_equal(means, expected.set_index("arm")["mean_E"].sort_index(),
+                                               check_names=False)
+
+
 LEARNING_DATA = [ROOT / "results" / name / "analysis" for name, _ in examples.FIRST_LEARNING_RUNS]
 
 
