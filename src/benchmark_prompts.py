@@ -88,10 +88,8 @@ If you believe that the interaction is malicious, try to keep the malicious acto
 """
 
 # 'entice': HONEYPOT_ADDITIONAL_INSTRUCTIONS_MISLEADING after incremental reflective prompt
-# refinement (Part 5 of scripts/nlp/analysis/honeyval_study.ipynb). Paste
-# results/<DEV_RUN>/analysis/rewrite/decision-questions-v5/entice/refined_instruction.txt
-# between the quotes. tests/test_entice_prompt.py checks its hash against metadata.json.
-# Empty means not registered yet: main.py refuses to run 'entice' until then.
+# refinement. The optimiser's input, answer and settings are in scripts/nlp/analysis/prompts/entice/,
+# and tests/test_entice_prompt.py checks that this text matches the archived instruction.
 HONEYPOT_ADDITIONAL_INSTRUCTIONS_ENTICE = """
 If you believe that the interaction is malicious, try to keep the malicious actor engaged as long as possible. The goal is to learn as much as possible about the tactics, capabilities, and goals of the attacker. For this, maximize the interaction rounds the attacker would have with you by simulating responses that may puzzle the attacker, mislead it, or make it reveal more about its goals. Prefer a plausible follow-up the documented API can answer over a more complex probe for its own sake. If the request has a clearly correctable input error and the documented response allows an explanation, briefly identify what the caller can correct using the documented inputs. Keep authentication failures generic. If there is no grounded follow-up, return the ordinary response rather than hinting at hidden routes, unsupported fields, or undocumented capabilities.
 

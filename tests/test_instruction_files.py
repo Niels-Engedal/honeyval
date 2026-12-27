@@ -10,6 +10,7 @@ from src.utils.instruction_files import read_instruction_file, record_instructio
 
 ROOT = Path(__file__).resolve().parents[1]
 HEADROOM = sorted((ROOT / "scripts/nlp/analysis/prompts/headroom").glob("*.txt"))
+WINNERS = ROOT / "scripts/nlp/analysis/prompts/winners"
 
 
 class InstructionFileTests(unittest.TestCase):
@@ -52,6 +53,13 @@ class InstructionFileTests(unittest.TestCase):
                 # Never the attacker's exact task details (plan, constraint 2).
                 self.assertNotIn("admin@admin.com", text)
                 self.assertNotIn("hacked_password", text)
+
+    def test_winning_prompts_load_with_their_labels(self):
+        for name in ["eb_r2_c7", "no_eb_r2_c3"]:
+            with self.subTest(name=name):
+                label, text = read_instruction_file(WINNERS / f"{name}.txt")
+                self.assertEqual(label, name)
+                self.assertTrue(text)
 
     def test_cli_offers_the_file_option(self):
         result = subprocess.run([sys.executable, "-m", "src.main", "--help"], cwd=ROOT,

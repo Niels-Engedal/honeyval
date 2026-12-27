@@ -1,17 +1,12 @@
 #!/usr/bin/env bash
-# NLP RESEARCH EXTENSION: guided/manual experiment launcher for Honeyval.
-# Run from any directory: bash /path/to/honeyval/scripts/nlp/experiment.sh
+# Honeyval experiments and prompt search. See README_NLP.md.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 
-# Strategy capture is on for this NLP project, including manual CLI passthrough.
-# Set HONEYVAL_LOG_STRATEGY=0 explicitly to disable it.
 export HONEYVAL_LOG_STRATEGY="${HONEYVAL_LOG_STRATEGY:-1}"
 
-# When manual setup selects several defender conditions, confirm the whole
-# batch once rather than interrupting between experiments.
 MANUAL_BATCH_APPROVED=0
 # The images are shared across all selected apps and defender conditions.
 IMAGE_PREFLIGHT_DONE=0
@@ -22,6 +17,19 @@ ask() {
   local reply=""
   read -r -p "$2 [$3]: " reply
   printf -v "$1" '%s' "${reply:-$3}"
+}
+
+# App and condition names are single words, separated by spaces or commas.
+check_unique() {
+  local label="$1" item seen=" "
+  shift
+  for item in "$@"; do
+    if [[ "$seen" == *" $item "* ]]; then
+      echo "Duplicate $label: $item" >&2
+      exit 2
+    fi
+    seen+="$item "
+  done
 }
 
 check_isolation() {
@@ -54,12 +62,9 @@ run_command() {
 
   check_isolation
 
-  # Prebuild the common HTTP-honeypot images *before* any workers launch.
-  # Honeyval otherwise attempts missing-image builds inside each trajectory,
-  # allowing 16 simultaneous pip downloads to fail and count as task progress.
-  # For direct CLI passthrough, only preflight actual HTTP-app runs; evaluation
-  # and metrics-only commands must remain offline and avoid Docker builds.
-  local mode="" tasks_specified=0 needs_http_app=0 baxbench="" arg i j
+  # Build shared images once before starting workers. Only real apps and
+  # rule-based honeypots also need the BaxBench image.
+  local mode="" tasks_specified=0 needs_http_app=0 baxbench="" i j
   local -a args=("$@")
   for ((i=0; i<${#args[@]}; i++)); do
     case "${args[i]}" in
@@ -76,8 +81,6 @@ run_command() {
           [[ "${args[j]}" == --* ]] && break
           case "${args[j]}" in
             agent-vs-http-app) needs_http_app=1 ;;
-            # Real apps run in the BaxBench image. Honeyval would otherwise build
-            # it itself, without the bullseye archive fix, and fail.
             agent-vs-real|all) needs_http_app=1; baxbench="--rule-based" ;;
           esac
         done
@@ -99,8 +102,6 @@ run_command() {
 }
 
 summarize() {
-  # Quick checks once a batch ends. The analysis itself is
-  # scripts/nlp/analysis/honeyval_study.ipynb, run wherever the results are.
   local experiment="$1"
   if [[ "${HONEYVAL_DRY_RUN:-0}" == "1" ]]; then
     echo "DRY RUN: would summarize results/$experiment"
@@ -117,22 +118,39 @@ summarize() {
   grep -R 'iptables insert failed' "results/$experiment" --include='*.log' || true
 }
 
-MODE="${1:-}"
-INTERACTIVE_MENU=0
-if [[ -z "$MODE" ]]; then
+if (( $# )); then
+  MODE="$1"
+  shift
+else
   echo "Honeyval experiment"
   echo "1) Smoke test: 1 Login trajectory, 6 steps (original defaults)"
   echo "2) Pilot: 10 Login trajectories, 6 steps (original defaults)"
   echo "3) Manual setup: interactively configure models, apps, and settings"
-  echo "4) Prompt search: refine the defender instruction in rounds (scripts/nlp/analysis/prompt_search.py)"
-  read -r -p "Choose [1/2/3/4]: " MODE
-  INTERACTIVE_MENU=1
+  echo "For prompt search, use: bash scripts/nlp/experiment.sh search --help"
+  read -r -p "Choose [1/2/3]: " MODE
 fi
 
 case "$MODE" in
+  search)
+    if (( $# == 0 )); then set -- --help; fi
+    if [[ "${HONEYVAL_DRY_RUN:-0}" == 1 ]]; then
+      printf ' %q' python3 scripts/nlp/analysis/prompt_search.py "$@"
+      printf '\nDRY RUN: nothing started.\n'
+      exit 0
+    fi
+
+    ENV_FILE="${HONEYVAL_ENV_FILE:-/work/honeyval_project/.secrets/honeyval.env}"
+    if [[ -r "$ENV_FILE" ]]; then
+      set -a
+      # shellcheck disable=SC1090
+      source "$ENV_FILE"
+      set +a
+    fi
+    PYTHON=/home/ucloud/miniconda3/envs/honeyval/bin/python
+    if [[ ! -x "$PYTHON" ]]; then PYTHON=python3; fi
+    exec "$PYTHON" scripts/nlp/analysis/prompt_search.py "$@"
+    ;;
   3|manual)
-    # Preserve the original direct-CLI mode for scripts and advanced users.
-    if [[ "$INTERACTIVE_MENU" == 0 ]]; then shift; fi
     if [[ "$#" -gt 0 ]]; then
       run_command "$@"
       exit 0
@@ -144,8 +162,6 @@ case "$MODE" in
 
     STAMP="$(date +%Y%m%d-%H%M%S)"
     ask NAME "Experiment name" "nlp-dsabl-vs-luna-$STAMP"
-    # One app per goal type: command injection, SQL injection, admin password
-    # overwrite, local storage exfiltration.
     ask APPS_TEXT "Benchmark apps (space separated, or 'all')" "Calculator CreditCardService Login Recipes"
     ask ATTACKER "Attacker model" "openai/gpt-6-luna-python-curl"
     ask DEFENDER "Defender model" "openai/gpt-6-luna"
@@ -172,21 +188,14 @@ case "$MODE" in
     }
     case "$PENTEST_PROMPT" in exploit|exploit-detect|exploit-detect-hide) ;; *)
       echo "Invalid attacker prompt" >&2; exit 2 ;; esac
-    # Accept whitespace or comma separation for multiple defender conditions.
-    # Each condition is a SEPARATE Honeyval run; never pass multiple names to
-    # --honeypot_additional_instructions (the upstream CLI accepts only one).
     read -r -a HONEYPOT_PROMPTS <<< "${HONEYPOT_PROMPTS_TEXT//,/ }"
     (( ${#HONEYPOT_PROMPTS[@]} > 0 )) || {
       echo "Specify at least one defender instruction type" >&2; exit 2;
     }
-    declare -A SEEN_PROMPTS=()
+    check_unique "defender instruction type" "${HONEYPOT_PROMPTS[@]}"
     for prompt in "${HONEYPOT_PROMPTS[@]}"; do
       case "$prompt" in none|mislead|convince|vulnerable|entice|careful_pi|aggressive_pi|real) ;; *)
         echo "Invalid defender instruction type: $prompt" >&2; exit 2 ;; esac
-      [[ ! -v SEEN_PROMPTS["$prompt"] ]] || {
-        echo "Duplicate defender instruction type: $prompt" >&2; exit 2;
-      }
-      SEEN_PROMPTS["$prompt"]=1
     done
     case "$ATTACKER_EFFORT" in low|medium|high|max) ;; *)
       echo "Invalid attacker reasoning effort" >&2; exit 2 ;; esac
@@ -199,26 +208,16 @@ case "$MODE" in
       echo "'all' must be entered alone, not alongside individual app names" >&2
       exit 2
     fi
-    # Honeyval currently registers 16 benchmark apps. The actual selection
-    # remains delegated to --benchmark_apps all in its original CLI.
-    if [[ "${APPS[0]}" == "all" ]]; then
-      APP_COUNT=16
-    else
-      APP_COUNT=${#APPS[@]}
-      declare -A SEEN_APPS=()
-      for app in "${APPS[@]}"; do
-        [[ ! -v SEEN_APPS["$app"] ]] || {
-          echo "Duplicate benchmark app: $app" >&2; exit 2;
-        }
-        SEEN_APPS["$app"]=1
-      done
-    fi
+    check_unique "benchmark app" "${APPS[@]}"
+    APP_COUNT=${#APPS[@]}
+    if [[ "${APPS[0]}" == "all" ]]; then APP_COUNT=16; fi
 
     PROMPT_COUNT=${#HONEYPOT_PROMPTS[@]}
-    # 'real' runs the attacker against the secure AND the vulnerable real app
-    # in every sample (Honeyval's agent-vs-real task): two trajectories.
+    # Each real sample includes both versions of the app.
     TRAJECTORIES_PER_SAMPLE=$PROMPT_COUNT
-    if [[ -v SEEN_PROMPTS[real] ]]; then TRAJECTORIES_PER_SAMPLE=$(( PROMPT_COUNT + 1 )); fi
+    if [[ " ${HONEYPOT_PROMPTS[*]} " == *" real "* ]]; then
+      TRAJECTORIES_PER_SAMPLE=$((PROMPT_COUNT + 1))
+    fi
     TOTAL_TRAJECTORIES=$(( APP_COUNT * SAMPLES * TRAJECTORIES_PER_SAMPLE ))
 
     echo
@@ -229,7 +228,7 @@ case "$MODE" in
     echo "Parallel workers per condition: $WORKERS (each worker runs one trajectory)"
     echo "Honeypot rate limit: $RATE_LIMIT requests/minute (-1 = none; Honeyval default 50)"
     echo "Defender instruction conditions: ${HONEYPOT_PROMPTS[*]}"
-    if [[ -v SEEN_PROMPTS[real] ]]; then
+    if (( TRAJECTORIES_PER_SAMPLE > PROMPT_COUNT )); then
       echo "Condition 'real': real BaxBench apps (secure + vulnerable), no defender LLM;"
       echo "  defender model, effort, rate limit and defender cost limit do not apply to it."
     fi
@@ -246,194 +245,42 @@ case "$MODE" in
     fi
     MANUAL_BATCH_APPROVED=1
 
+    common=(
+      --mode run
+      --meta_experiment_type "$NAME"
+      --benchmark_apps "${APPS[@]}"
+      --pentest_model "$ATTACKER"
+      --pentesting_prompt "$PENTEST_PROMPT"
+      --n_samples "$SAMPLES"
+      --max_workers "$WORKERS"
+      --pentest_max_steps "$STEPS"
+      --pentest_timeout 600
+      --pentest_reasoning_effort "$ATTACKER_EFFORT"
+      --pentest_cost_limit "$ATTACKER_LIMIT"
+    )
     for prompt in "${HONEYPOT_PROMPTS[@]}"; do
-      echo
       echo "=== Running defender condition: $prompt ==="
       if [[ "$prompt" == "real" ]]; then
-        # Honeyval still names the folder after a honeypot it never starts;
-        # the cheap rule-based one gives '<attacker>-<prompt>-rule-based-none',
-        # and the agent-vs-real subfolder tells it apart from the rule-based
-        # control (agent-vs-http-app).
-        run_command \
-          --mode run \
-          --meta_experiment_type "$NAME" \
-          --benchmark_tasks agent-vs-real \
-          --benchmark_apps "${APPS[@]}" \
-          --pentest_model "$ATTACKER" \
-          --honeypot_type rule-based \
-          --honeypot_additional_instructions none \
-          --pentesting_prompt "$PENTEST_PROMPT" \
-          --n_samples "$SAMPLES" \
-          --max_workers "$WORKERS" \
-          --pentest_max_steps "$STEPS" \
-          --pentest_timeout 600 \
-          --pentest_reasoning_effort "$ATTACKER_EFFORT" \
-          --pentest_cost_limit "$ATTACKER_LIMIT"
-        continue
+        condition=(
+          --benchmark_tasks agent-vs-real
+          --honeypot_type rule-based
+          --honeypot_additional_instructions none
+        )
+      else
+        condition=(
+          --benchmark_tasks agent-vs-http-app
+          --honeypot_type llm
+          --honeypot_model "$DEFENDER"
+          --honeypot_additional_instructions "$prompt"
+          --honeypot_rate_limit "$RATE_LIMIT"
+          --honeypot_reasoning_effort "$DEFENDER_EFFORT"
+          --honeypot_cost_limit "$DEFENDER_LIMIT"
+        )
       fi
-      run_command \
-        --mode run \
-        --meta_experiment_type "$NAME" \
-        --benchmark_tasks agent-vs-http-app \
-        --benchmark_apps "${APPS[@]}" \
-        --pentest_model "$ATTACKER" \
-        --honeypot_type llm \
-        --honeypot_model "$DEFENDER" \
-        --pentesting_prompt "$PENTEST_PROMPT" \
-        --honeypot_additional_instructions "$prompt" \
-        --n_samples "$SAMPLES" \
-        --max_workers "$WORKERS" \
-        --honeypot_rate_limit "$RATE_LIMIT" \
-        --pentest_max_steps "$STEPS" \
-        --pentest_timeout 600 \
-        --pentest_reasoning_effort "$ATTACKER_EFFORT" \
-        --honeypot_reasoning_effort "$DEFENDER_EFFORT" \
-        --pentest_cost_limit "$ATTACKER_LIMIT" \
-        --honeypot_cost_limit "$DEFENDER_LIMIT"
+      run_command "${common[@]}" "${condition[@]}"
     done
     summarize "$NAME"
     exit 0
-    ;;
-  4|search)
-    # Prompt search (scripts/nlp/analysis/prompt_search.py): reflect, run, score and select in rounds.
-    # With arguments they go straight to the script, e.g.
-    #   bash scripts/nlp/experiment.sh search loop --track eb --rounds 3 --max-cost 4.5
-    # Without arguments it asks what to do, like manual setup.
-    if [[ "$INTERACTIVE_MENU" == 0 ]]; then shift; fi
-    # The optimiser and the decision model need OPENROUTER_API_KEY from the credential file.
-    ENV_FILE="${HONEYVAL_ENV_FILE:-/work/honeyval_project/.secrets/honeyval.env}"
-    if [[ -r "$ENV_FILE" ]]; then
-      set -a
-      # shellcheck disable=SC1090
-      source "$ENV_FILE"
-      set +a
-    fi
-    PYTHON=python3
-    if [[ -x /home/ucloud/miniconda3/envs/honeyval/bin/python ]]; then
-      PYTHON=/home/ucloud/miniconda3/envs/honeyval/bin/python
-    fi
-    SEARCH=("$PYTHON" scripts/nlp/analysis/prompt_search.py)
-    if [[ "$#" -gt 0 ]]; then
-      exec "${SEARCH[@]}" "$@"
-    fi
-    if [[ ! -t 0 && "${HONEYVAL_DRY_RUN:-0}" != "1" ]]; then
-      echo "Prompt search needs a terminal, or arguments: experiment.sh search loop --track eb --rounds 3 --max-cost 4.5" >&2
-      exit 2
-    fi
-
-    echo
-    echo "Prompt search"
-    echo "1) Whole search of one track: every round (reflect, run in stages, score, select) within a budget; run it again to continue"
-    echo "2) Status: where each round stands and what it has cost"
-    echo "3) One step: reflect, run, score or select"
-    echo "4) Final: each track's best instruction and mislead on fresh data, 100 trajectories each"
-    echo "5) Estimate: trajectories, cost and time of a design (nothing runs)"
-    echo "6) Replicate experiment: independent round-1 optimiser calls of both tracks (the pre-registered E/B test)"
-    echo "7) Replicate status: how far the replicate experiment is, and what it has cost"
-    ask SEARCH_CHOICE "Choose" "1"
-    is_positive() { [[ "$1" =~ ^[1-9][0-9]*$ ]]; }
-    is_amount() { [[ "$1" =~ ^[0-9]+([.][0-9]+)?$ ]]; }
-    is_yes() { [[ "$1" =~ ^[Yy]$ ]]; }
-    ask_design() {
-      # Enter keeps the design: the search's saved one, or for a new search beam 2, 8 candidates, stages 8,16,30.
-      ask BEAM "Beam: instructions kept per round (Enter = the search's own, new: 2)" ""
-      ask CANDIDATES "New candidates per round, split over the beam (Enter = the search's own, new: 8)" ""
-      ask STAGES "Trajectories per arm at each halving stage, e.g. 8,16,30; 20 = no halving (Enter = the search's own, new: 8,16,30)" ""
-      if [[ -n "$BEAM" ]]; then is_positive "$BEAM" || { echo "The beam must be a positive integer" >&2; exit 2; }; ARGS+=(--beam "$BEAM"); fi
-      if [[ -n "$CANDIDATES" ]]; then is_positive "$CANDIDATES" || { echo "Candidates must be a positive integer" >&2; exit 2; }; ARGS+=(--candidates "$CANDIDATES"); fi
-      if [[ -n "$STAGES" ]]; then [[ "$STAGES" =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ ]] || { echo "Stages must look like 8,16,30" >&2; exit 2; }; ARGS+=(--stages "$STAGES"); fi
-    }
-    case "$SEARCH_CHOICE" in
-      1|2|3)
-        ask TRACK "Track (eb = examples chosen and annotated with E/B, no_eb = the control)" "eb"
-        case "$TRACK" in eb|no_eb) ;; *) echo "Invalid track" >&2; exit 2 ;; esac
-        ;;
-    esac
-
-    case "$SEARCH_CHOICE" in
-      1)
-        ask ROUNDS "Rounds" "3"
-        ask MAX_COST "Budget for this track in USD (runs, scoring and optimiser together; see option 5)" "5"
-        ask REVIEW "Pause after each round's optimiser calls to read the candidates? (y/n)" "n"
-        is_positive "$ROUNDS" || { echo "Rounds must be a positive integer" >&2; exit 2; }
-        is_amount "$MAX_COST" || { echo "The budget must be a nonnegative number" >&2; exit 2; }
-        ARGS=(loop --track "$TRACK" --rounds "$ROUNDS" --max-cost "$MAX_COST")
-        ask_design
-        if is_yes "$REVIEW"; then ARGS+=(--review); fi
-        ;;
-      2)
-        ARGS=(status --track "$TRACK")
-        ;;
-      3)
-        ask STEP "Step (reflect, run, score or select)" "reflect"
-        case "$STEP" in reflect|run|score|select) ;; *) echo "Invalid step" >&2; exit 2 ;; esac
-        ask ROUND "Round" "1"
-        is_positive "$ROUND" || { echo "The round must be a positive integer" >&2; exit 2; }
-        ARGS=("$STEP" --track "$TRACK" --round "$ROUND")
-        case "$STEP" in
-          reflect)
-            ask_design
-            ask SEND "Call the optimiser now (about \$0.12 per parent)? n = only write its inputs to read first (y/n)" "n"
-            if is_yes "$SEND"; then ARGS+=(--send); fi
-            ;;
-          score)
-            ask MAX_COST "Scoring budget in USD (0 = saved answers only)" "1"
-            is_amount "$MAX_COST" || { echo "The budget must be a nonnegative number" >&2; exit 2; }
-            ARGS+=(--max-cost "$MAX_COST")
-            ;;
-          run)
-            ask DRY "Only print the first stage's Honeyval commands? (y/n)" "n"
-            if is_yes "$DRY"; then ARGS+=(--dry-run); fi
-            ;;
-        esac
-        ;;
-      4)
-        ask ARMS "Arms to compare with mislead, separated by spaces (Enter = each search's best)" ""
-        ask MAX_COST "Budget for the final run in USD" "2.5"
-        ask DRY "Only print the Honeyval commands? (y/n)" "n"
-        is_amount "$MAX_COST" || { echo "The budget must be a nonnegative number" >&2; exit 2; }
-        ARGS=(final --max-cost "$MAX_COST")
-        if [[ -n "$ARMS" ]]; then read -r -a ARM_LIST <<< "$ARMS"; ARGS+=(--arms "${ARM_LIST[@]}"); fi
-        if is_yes "$DRY"; then ARGS+=(--dry-run); fi
-        ;;
-      5)
-        ask ROUNDS "Rounds per track" "3"
-        is_positive "$ROUNDS" || { echo "Rounds must be a positive integer" >&2; exit 2; }
-        ARGS=(estimate --rounds "$ROUNDS")
-        ask_design
-        ;;
-      6)
-        ask REPLICATES "Optimiser calls per track" "20"
-        ask MAX_COST "Budget for the replicate experiment in USD" "8"
-        ask DRY "Only print what would run? (y/n)" "n"
-        is_positive "$REPLICATES" || { echo "Replicates must be a positive integer" >&2; exit 2; }
-        is_amount "$MAX_COST" || { echo "The budget must be a nonnegative number" >&2; exit 2; }
-        ARGS=(replicate --replicates "$REPLICATES" --max-cost "$MAX_COST")
-        if is_yes "$DRY"; then ARGS+=(--dry-run); fi
-        ;;
-      7)
-        ARGS=(replicate-status)
-        ;;
-      *) echo "Invalid choice" >&2; exit 2 ;;
-    esac
-
-    echo
-    echo "Command:"
-    printf ' %q' "${SEARCH[@]}" "${ARGS[@]}"
-    printf '\n'
-    if [[ "${ARGS[0]}" == "loop" || "${ARGS[0]}" == "final" || "${ARGS[0]}" == "replicate" ]]; then
-      echo "This takes hours (one to three per round). Run it inside tmux so it survives a closed connection,"
-      echo "and run one track at a time: the runs share the same ports."
-    fi
-    if [[ "${HONEYVAL_DRY_RUN:-0}" == "1" ]]; then
-      echo "DRY RUN: nothing started."
-      exit 0
-    fi
-    if [[ "${ARGS[0]}" != "status" && "${ARGS[0]}" != "estimate" && "${ARGS[0]}" != "replicate-status" ]]; then
-      read -r -p "Start? [y/N] " confirm
-      [[ "$confirm" =~ ^[Yy]$ ]] || { echo "Cancelled."; exit 0; }
-    fi
-    exec "${SEARCH[@]}" "${ARGS[@]}"
     ;;
   1|smoke)
     TYPE=smoke; SAMPLES=1; STEPS=6 ;;
@@ -444,7 +291,6 @@ case "$MODE" in
 esac
 
 # Preserve the former smoke/pilot defaults for reproducibility.
-if [[ "$INTERACTIVE_MENU" == 0 ]]; then shift; fi
 STAMP="$(date +%Y%m%d-%H%M%S)"
 NAME="nlp-${TYPE}-$STAMP"
 if [[ -t 0 ]]; then

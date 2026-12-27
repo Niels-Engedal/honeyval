@@ -22,9 +22,10 @@ eligible for the [Google Open Source Software Vulnerability Rewards
 Program](https://bughunters.google.com/open-source-security).
 
 
-## NLP Masters / UCloud reproduction guide
+## NLP study
 
-For our fork's reproducible UCloud setup, private API-key handling, smoke test, 10-run pilot, and data logging, see **[README_NLP.md](README_NLP.md)**. This supplements the upstream instructions below and uses the same `src/main.py` CLI.
+See the [study guide](README_NLP.md) for the paper figures, human validation, UCloud setup
+and prompt search. The upstream Honeyval instructions follow below.
 
 ## Getting started
 

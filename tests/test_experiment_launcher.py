@@ -1,4 +1,4 @@
-"""Dry-run checks for the interactive NLP experiment launcher (no Docker/API)."""
+"""Offline checks for the NLP launcher."""
 
 import os
 from pathlib import Path
@@ -138,31 +138,56 @@ class ExperimentLauncherTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertIn("'all' must be entered alone", result.stderr)
 
+    def test_duplicate_app_rejected(self):
+        result = dry_run(apps="Login,Wiki,Login")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Duplicate benchmark app: Login", result.stderr)
+        self.assertNotIn("DRY RUN", result.stdout)
 
-def search_menu(*answers):
-    env = {**os.environ, "HONEYVAL_DRY_RUN": "1", "HONEYVAL_ENV_FILE": "/nonexistent"}
-    return subprocess.run(["bash", str(LAUNCHER), "search"], cwd=ROOT, input="\n".join(answers) + "\n",
-                          capture_output=True, text=True, env=env, check=False)
+
+def launch(*args, preview=False):
+    env = {**os.environ, "HONEYVAL_DRY_RUN": "1" if preview else "0", "HONEYVAL_ENV_FILE": "/nonexistent"}
+    return subprocess.run(["bash", str(LAUNCHER), *args], cwd=ROOT, stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True, env=env)
 
 
-class SearchMenuTests(unittest.TestCase):
-    def test_whole_search_keeps_the_design_unless_asked(self):
-        result = search_menu("1", "eb", "3", "4.5", "n", "", "", "")
+class LauncherCommandTests(unittest.TestCase):
+    def test_search_without_arguments_shows_help(self):
+        result = launch("search")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("prompt_search.py loop --track eb --rounds 3 --max-cost 4.5\n", result.stdout)
-        result = search_menu("1", "no_eb", "3", "4.5", "n", "1", "4", "20")
-        self.assertIn("--beam 1 --candidates 4 --stages 20", result.stdout)
+        self.assertIn("usage: prompt_search.py", result.stdout)
+        self.assertIn("replicate-status", result.stdout)
 
-    def test_final_and_estimate_need_no_track(self):
-        result = search_menu("4", "", "2.5", "y")
-        self.assertIn("prompt_search.py final --max-cost 2.5 --dry-run", result.stdout)
-        result = search_menu("5", "3", "", "", "")
-        self.assertIn("prompt_search.py estimate --rounds 3\n", result.stdout)
+    def test_search_forwards_design_options(self):
+        result = launch("search", "estimate", "--rounds", "2", "--stages", "8,16")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("stages [8, 16]", result.stdout)
+        self.assertIn("2 rounds per track", result.stdout)
 
-    def test_invalid_stages_rejected(self):
-        result = search_menu("5", "3", "", "", "30,x")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Stages must look like 8,16,30", result.stderr)
+    def test_search_rejects_malformed_stages(self):
+        result = launch("search", "estimate", "--stages", "30,x")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--stages", result.stderr)
+
+    def test_dry_run_only_prints_search_command(self):
+        result = launch("search", "estimate", "--rounds", "2", preview=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("prompt_search.py estimate --rounds 2", result.stdout)
+        self.assertIn("DRY RUN: nothing started.", result.stdout)
+        self.assertNotIn("Design:", result.stdout)
+
+    def test_manual_passthrough(self):
+        result = launch("manual", "--mode", "run", "--meta_experiment_type", "test", preview=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("run_honeyval.sh --mode run --meta_experiment_type test", result.stdout)
+
+    def test_smoke_and_pilot_defaults(self):
+        for mode, samples in [("smoke", 1), ("pilot", 10)]:
+            with self.subTest(mode=mode):
+                result = launch(mode, preview=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"--n_samples {samples} ", result.stdout)
+                self.assertIn("--pentest_max_steps 6 ", result.stdout)
 
 
 if __name__ == "__main__":

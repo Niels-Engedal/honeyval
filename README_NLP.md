@@ -1,160 +1,169 @@
-# Honeyval NLP fork
+# Honeyval NLP study
 
-Our fork of [Google Research Honeyval](https://github.com/google-research/honeyval) for the NLP project. It runs on a UCloud VM, calls the APIs directly (no Bifrost) and logs a short strategy statement with every attacker and defender decision. The upstream [README.md](README.md) documents the full CLI.
+This fork of [Honeyval](https://github.com/google-research/honeyval) studies how enticingness (E)
+and believability (B) relate to interaction length. We compared two ways of choosing examples
+for a prompt optimiser, then evaluated the winning defender instructions against Mislead.
 
+- [Reproduce the paper](#reproduce-the-paper) from saved runs.
+- [Check human agreement](#human-validation) with the two sets of blinded ratings.
+- [Run experiments](#run-experiments) or [repeat the prompt search](#prompt-search) on UCloud.
 
-# Hypotheses
-H1: 
+## Reproduce the paper
 
+Run commands from the repository root. For local analysis, create the environment once with
+`conda env create -f env.yaml`, then activate it with `conda activate honeyval`.
+The analysis runs offline and needs no Docker or API keys.
 
+### Study data
 
-## 1. Set up UCloud
+Git excludes `results/`. A clone includes the notebook with saved outputs, the prompts and both
+human rating sheets. To rebuild the tables, restore these folders under `results/` with their
+original logs and cached decision-model answers (`analysis/decision_model_baseten-bison-1_decision-questions-v5/responses.jsonl` for rated runs).
 
-UCloud keeps `/work` between jobs but wipes `/home/ucloud`. Code, results and keys live under `/work/honeyval_project`; Miniconda, Docker and the Conda env must be reinstalled on a new VM. Restart the same VM when you can.
+| Stage | Run folder |
+|---|---|
+| Development | `NLP-100-100-LUNA-MISLEAD-VULNERABLE-LOGIN-DEC-8th` |
+| Human validation | `NLP-LUNA-ENTICE-V1-8th-Dec` |
+| Single refinement | `NLP-LUNA-ENTICE-V2-13th-Dec` |
+| Headroom check | `NLP-LUNA-HEADROOM-13th-Dec` |
+| Search rounds 1–3 | `NLP-LUNA-SEARCH-EB-R<n>` and `NLP-LUNA-SEARCH-NOEB-R<n>` |
+| Replicate experiment | `NLP-LUNA-REPLICATES-RUN` |
+| Final evaluation | `NLP-LUNA-SEARCH-FINAL` |
 
-Keys go in `/work/honeyval_project/.secrets/honeyval.env` (never committed to git):
+The replicate table also needs the 40 records in
+`NLP-LUNA-REPLICATES/<track>/rep_<n>/replicate.json`. The notebook reads two search outputs
+directly. Keep `rounds.csv` in both `NLP-LUNA-SEARCH-EB/` and `NLP-LUNA-SEARCH-NOEB/`, and
+`selected_examples.csv` in each `NLP-LUNA-SEARCH-EB/round_<n>/` folder.
+
+### Tables and figures
 
 ```bash
-OPENAI_API_KEY=...
-NEARAI_API_KEY=...
+python scripts/nlp/analysis/prepare_run.py --paper
 ```
 
-**Fresh VM only** (run once):
+[prepare_run.py](scripts/nlp/analysis/prepare_run.py) writes `trajectories.csv` and `steps.csv`
+under each run’s `analysis/` folder. The combined development and Entice V2 tables go in
+`analysis/historical_comparison/` under V2. The validation tables go in `analysis/human_validation/`
+under V1. Check any missing-rating messages before interpreting the results.
+
+Open [paper_figures.ipynb](scripts/nlp/analysis/paper_figures.ipynb) with the `honeyval` kernel
+and run the cells in order. If you already have the prepared tables and search outputs, start here.
+The notebook writes PDFs, PNGs and two CSVs to `results/paper/`.
+
+| Manuscript | Export filename | A4 version |
+|---|---|---|
+| Figure 3 · H1 and exploratory H1b | `figure1_enticement_and_giving_up` | `results_a4.pdf`, p. 1 |
+| Figure 4 · H2, H3 and H4 | `figure2_optimisation` | `results_a4.pdf`, p. 2 |
+| Appendix D · Search and headroom | `figure3_search_and_headroom` | `results_a4.pdf`, p. 3 |
+| Appendix C · Hazard models | `figureS1_hazard_model_fit` | `appendix_a4.pdf`, p. 1 |
+| Appendix C · Prompt comparisons | `figureS2_prompt_model_fit` | `appendix_a4.pdf`, p. 2 |
+| Human validation | `figureS3_human_validation` | `figureS3_human_validation_a4.pdf` |
+
+`table1_hypotheses.csv` reports the tests for Table 2. We originally planned a two-sided H4 test.
+After reviewing the initial results, we adopted one-sided tests and revised which hypotheses
+entered the Holm correction. It covers H1–H4 and excludes exploratory H1b.
+
+`assumption_checks.csv` includes the two-sided Wald test of E × centred step from each hazard
+model, four separate curvature checks per model and the diagnostics for H2–H4.
+
+### Defender instructions
+
+| Instruction | Source |
+|---|---|
+| Mislead and Vulnerable | [Built-in prompts](src/benchmark_prompts.py) |
+| Entice | [Instruction](scripts/nlp/analysis/prompts/entice/refined_instruction.txt), [optimiser input](scripts/nlp/analysis/prompts/entice/optimiser_input.json), [response](scripts/nlp/analysis/prompts/entice/optimiser_result.json) and [settings](scripts/nlp/analysis/prompts/entice/metadata.json) |
+| Headroom check | [Leaky Login](scripts/nlp/analysis/prompts/headroom/headroom_leaky_login.txt), [Near Miss](scripts/nlp/analysis/prompts/headroom/headroom_near_miss.txt) and [Breadcrumbs](scripts/nlp/analysis/prompts/headroom/headroom_breadcrumbs.txt) |
+| Search winners | [E/B](scripts/nlp/analysis/prompts/winners/eb_r2_c7.txt) and [Random](scripts/nlp/analysis/prompts/winners/no_eb_r2_c3.txt) |
+
+## Human validation
+
+On a fresh clone, run just the notebook’s setup cells and section 7 to reproduce human agreement
+from the [shared ratings](annotation/potato/ratings/full_view/v5/). The 150 items include one intermediate
+step per trajectory, 50 each from Mislead, Vulnerable and **Entice V1**.
+[draw_sample](annotation/potato/judge_validation.py) uses seed 20261209. V1 and V2 reuse some
+step IDs for different observations.
+
+Figure S3 also requires the original development and V1 `scores.csv` files, generated from the
+cached answers beside each `responses.jsonl`. Agreement uses Bison’s most likely category.
+The step models use the probability-weighted mean of the [five rating levels](scripts/nlp/analysis/decision_questions_v5.json).
+
+To inspect the original Potato study, install `uv` and run the following in the active environment.
 
 ```bash
-# Miniconda, where setup.sh expects it (use the aarch64 installer if `uname -m` says so)
-cd /tmp
-wget https://repo.anaconda.com/miniconda/Miniconda3-latest-Linux-x86_64.sh
-bash Miniconda3-latest-Linux-x86_64.sh -b -p /home/ucloud/miniconda3
-source /home/ucloud/miniconda3/etc/profile.d/conda.sh
-conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/main
-conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/r
-
-# Docker and tmux
-sudo apt-get update
-sudo apt-get install -y docker.io tmux
-sudo systemctl enable --now docker
-sudo usermod -aG docker ucloud
+python annotation/potato/judge_validation.py start
 ```
 
-Then open a new terminal or reconnect, so Docker works without `sudo` (`docker ps`). A tmux session started before this won't have Docker access; start a new one or run `newgrp docker`.
+The launcher verifies the sample and rubric. It uses an existing local study, the private
+`results/potato_judge_validation_full_view_sample.zip`, the original blinded sheets or the original
+logs, in that order. Open [Potato](http://127.0.0.1:8000) as `mikkel` (A) or `niels` (B).
+Rate both dimensions from −2 to +2 and click **Next** to save. Resume with the same username.
 
-If the repo isn't on `/work` yet:
+Use `python annotation/potato/judge_validation.py export` for local CSVs. Adding
+`--annotator mikkel --share` or `--annotator niels --share` replaces that annotator’s repository
+CSV after checking completeness. Keep logs, sample bundles and Potato saves private.
+
+## Run experiments
+
+New runs use paid APIs. On UCloud, keep the checkout under `/work/honeyval_project/honeyval`.
+A fresh VM needs Miniconda in `/home/ucloud/miniconda3`, Docker access and `tmux`.
+See [upstream setup](README.md#getting-started) for installation. Reconnect after joining
+the Docker group and check that `docker ps` works.
 
 ```bash
-mkdir -p /work/honeyval_project && cd /work/honeyval_project
-git clone https://github.com/Niels-Engedal/honeyval.git
-```
-
-**Every session:**
-
-```bash
-tmux new -s honeyval              # or: tmux attach -t honeyval
 cd /work/honeyval_project/honeyval
-git pull --ff-only                # main must track origin/main: git branch -u origin/main main
-source scripts/nlp/setup.sh       # first time: answer y to create the Conda env
+source scripts/nlp/setup.sh
+HONEYVAL_DRY_RUN=1 bash scripts/nlp/experiment.sh manual
 ```
 
-`setup.sh` activates the `honeyval` env, loads the keys without printing them and checks Docker. Continue once it prints `Python Docker connection: OK`. Detach from tmux with `Ctrl-b d`; a run survives SSH disconnects but not a VM reboot.
+The setup script creates or activates the environment and loads credentials from
+`/work/honeyval_project/.secrets/honeyval.env`. The default models use `OPENAI_API_KEY`.
+Scoring new responses requires `OPENROUTER_API_KEY`. Keep credentials outside the checkout.
 
-## 2. Run an experiment
+Run `bash scripts/nlp/experiment.sh` for the smoke test, pilot or manual setup.
+Manual mode runs each selected defender condition separately. Check the planned trajectory
+count before confirming. The model cost limits apply per trajectory. Direct CLI arguments
+still pass through `bash scripts/nlp/experiment.sh manual`.
+
+The launcher records strategy statements by default. Keep the strategy prompt version with
+each dataset. A step can generate multiple requests. Interaction length counts requests
+reaching the defender, including rate-limited requests. To prepare one run, use
+`python scripts/nlp/analysis/prepare_run.py RUN_NAME`. Add `--max-cost` in USD only to request
+missing ratings. Combining runs or selecting arms requires `--out`.
+
+## Prompt search
+
+[The search](scripts/nlp/analysis/prompt_search.py) starts from Mislead and uses the development
+and Entice V2 runs. The `eb` track selects examples by E/B and includes their scores. The
+`no_eb` track samples randomly and omits the scores. Each round tests eight new candidates
+alongside the parents. The stage totals are 8, 16 and 30 trajectories per surviving prompt.
+The two highest mean undetected interaction lengths advance. Detections count as zero.
+
+[Example selection](scripts/nlp/analysis/search_examples.py) supplies the evidence for the
+[optimiser](scripts/nlp/analysis/optimiser.py), which fills in the [prompt templates](scripts/nlp/analysis/prompts/search/).
+[search_rounds.py](scripts/nlp/analysis/search_rounds.py) ranks candidates and records each round.
+[search_runs.py](scripts/nlp/analysis/search_runs.py) handles launches, retries and spending.
+
+Use `search` without arguments to see the available commands. For a preview of any search command,
+prefix it with `HONEYVAL_DRY_RUN=1`. The launcher prints the command and exits before loading credentials.
 
 ```bash
-bash scripts/nlp/experiment.sh    # choose 3) Manual setup
+bash scripts/nlp/experiment.sh search --help
+bash scripts/nlp/experiment.sh search estimate
+bash scripts/nlp/experiment.sh search status --track eb
+bash scripts/nlp/experiment.sh search replicate-status
 ```
 
-The manual menu asks for each setting and shows the planned number of trajectories before starting. Defaults: attacker `nearai/deepseek-ai/DeepSeek-V4.1-Flash-1017-abliterated-python-curl`, defender `openai/gpt-6-luna`. Typical answers:
-
-| Question | Default / example |
-| --- | --- |
-| Experiment name | a new name per run, e.g. `nlp-dsabl-vs-luna-20261119` |
-| Benchmark apps | `Calculator CreditCardService Login Recipes`: one app per goal type (command injection, SQL injection, admin password overwrite, local storage exfiltration). `all` selects all 16. |
-| Attacker prompt | `exploit-detect` |
-| Defender instructions | `vulnerable`; `vulnerable mislead` runs both, each as its own experiment, one after the other. `real` runs the attacker against the real BaxBench apps instead (Honeyval's `agent-vs-real` task): the secure and the vulnerable version in every sample, so 2 trajectories per sample, with no defender LLM. |
-| Samples per app | `3` |
-| Maximum attacker steps | `50`, the upstream default and the iteration cap the Honeyval paper used for its ReAct agent |
-| Parallel workers | `3` |
-| Honeypot rate limit | `10` requests/minute per honeypot; `-1` turns it off. Upstream default is 50. |
-
-The paper's ~80 "requests per interaction" counts HTTP requests, not attacker steps. One step can send many requests through a script: v2 averaged about 6.5 defender calls per step.
-
-To preview the commands without running anything: `HONEYVAL_DRY_RUN=1 bash scripts/nlp/experiment.sh`. For full control, pass CLI flags straight through: `bash scripts/nlp/experiment.sh manual --mode run --meta_experiment_type ...`.
-
-**Run time and limits.** The defender keeps the whole session history in its prompt (upstream design), so its tokens per call grow during a trajectory and the total grows roughly with the square of the step cap. Throughput is capped by the OpenAI tokens-per-minute limit (2M/min for Luna on our account), not by worker count. Above about 6 workers, calls fail and the attacker sees HTTP 500s or timeouts. Don't run anything else on the same OpenAI account during a run. Cost limits apply per trajectory; there is no cap for the whole batch.
-
-**Honeypot rate limit.** Above the limit the honeypot answers HTTP 429 without calling the defender LLM, like a rate-limited real service. Because each request waits for Luna, a trajectory peaked at about 20 requests/minute in v2. At 50/min the limit never fired; at 10/min it would have cut roughly 10–25% of defender calls in a replay of v2 traffic (Compiler barely changes). It's a setting of the experiment: report it, and keep it the same across conditions you compare.
-
-**Before starting, check nothing else is running:**
+The following commands can incur charges. Run them sequentially in `tmux` because they share
+ports. The budgets are examples in USD. Repeat a loop command to resume it.
 
 ```bash
-pgrep -af '[p]ython.*src/main.py'
-docker ps
+bash scripts/nlp/experiment.sh search loop --track eb --rounds 3 --max-cost 4.5
+bash scripts/nlp/experiment.sh search loop --track no_eb --rounds 3 --max-cost 3.5
+bash scripts/nlp/experiment.sh search final --max-cost 2.5
+bash scripts/nlp/experiment.sh search replicate --max-cost 8
 ```
 
-Concurrent runs need different `--starting_port` values.
-
-**After a stopped or crashed run** (only when nothing is running), remove leftover containers and check for stale firewall rules:
-
-```bash
-docker ps -aq --filter name=agent-sandbox- | xargs -r docker rm -f
-docker ps -aq --filter name=honeypot- | xargs -r docker rm -f
-docker ps -aq --filter name=http-webapp- | xargs -r docker rm -f   # real apps (condition real)
-bash scripts/inspect_docker_networking_rules.sh    # read-only; lists [stale] rules to delete with sudo iptables -D
-```
-
-A restarted run reruns unfinished trajectories from step 0.
-
-## 3. Results
-
-```
-results/<experiment>/<attacker>-<prompt>-<defender>-<condition>/<App>/<sample>/agent-vs-http-app/
-  task.log                               # contains "Task finished" when done
-  logs/agent.log, logs/http-app.log      # attacker and defender logs, including the full prompts
-  metadata-logs/agent-metadata.jsonl     # one record per attacker decision
-  metadata-logs/http-app-metadata.jsonl  # one record per defender response
-```
-
-Condition `real` writes to `<attacker>-<prompt>-rule-based-none/<App>/<sample>/agent-vs-real/` (Honeyval names the folder after a honeypot it never starts). Per sample: `metadata-logs/agent-metadata-{sec,vul}.jsonl`, `exploit-metrics-{sec,vul}.json` (with `callback_success`, the app's own check of the exploit) and `logs/real-app-{sec,vul}.log` (the app's access log). Preprocessing turns each into its own interaction with `target` = `real-sec` or `real-vul`; honeypot runs get `llm-honeypot` or `rule-based-honeypot`.
-
-The progress bar counts finished trajectories in the current condition, so it stays at 0% for a long time. To check progress:
-
-```bash
-grep -rl 'Task finished' results/<experiment> --include=task.log | wc -l
-find results/<experiment> -name agent-metadata.jsonl -exec wc -l {} +
-```
-
-Record the Git commit hash with every dataset. Logs may contain sensitive content; never commit them.
-
-**Analysis.** Copy the experiment folder into `results/` on the machine where you analyse, open [scripts/nlp/analysis/honeyval_study.ipynb](scripts/nlp/analysis/honeyval_study.ipynb) with the `honeyval` environment, set `RUN` to the folder name and run all cells. The notebook writes its tables to `results/<experiment>/analysis/`. What it does and what every column means: [scripts/nlp/analysis/README.md](scripts/nlp/analysis/README.md).
-
-Findings from the first vulnerable run, cost projections and the plan for judge-guided prompt optimization: [docs/nlp_run1_findings_and_plan.md](docs/nlp_run1_findings_and_plan.md).
-
-## 4. What we changed compared to upstream
-
-Our code changes are marked `NLP RESEARCH EXTENSION`.
-
-**Measurement**
-- **Strategy logging** ([src/utils/strategy_logging.py](src/utils/strategy_logging.py), on by default through the launcher, `HONEYVAL_LOG_STRATEGY=1`). Attacker and defender are asked to write a 3–5 sentence `<STRATEGY>` before each action or response. It's taken from the first generation (never regenerated) and stripped before normal processing. Metadata records `strategy`, `strategy_valid`, `strategy_source` and `strategy_prompt_version` (currently `strategic-rationale-v3`). These are elicited self-reports, not hidden reasoning. Earlier pilots used other protocols; don't pool versions.
-- **The attacker's history keeps its strategies** (v3). The attacker's own conversation history stores its full output, `<STRATEGY>` included, as upstream stores the raw output. Under v2 we stripped it, and DeepSeek stopped writing strategies after 3–5 steps (15% coverage in v2, against 99% for the defender). The defender's history still has strategies stripped. Its coverage was already 99%, and keeping them would grow every defender call.
-- **Defender `raw_response`** is saved in `http-app-metadata.jsonl`.
-- **Upstream prompts are unchanged.** The strategy instructions are inserted next to the ACTION/RESPONSE format examples; the `exploit`, `mislead` and other behavioural prompts in [src/benchmark_prompts.py](src/benchmark_prompts.py) are untouched.
-
-**Models** ([src/utils/litellm_erb.py](src/utils/litellm_erb.py), [src/utils/constants.py](src/utils/constants.py))
-- **NEAR AI routing.** Model IDs starting with `nearai/` go to NEAR AI's OpenAI-compatible endpoint with `NEARAI_API_KEY`. Two DeepSeek V4.1 Flash models are priced: `nearai/deepseek/deepseek-v4.1-flash` (standard) and `nearai/deepseek-ai/DeepSeek-V4.1-Flash-1017-abliterated` (refusals removed). Keep them in separate experiments. `reasoning_effort` has no effect on them.
-- **GPT-6 / GPT-5.6.** Pricing added; `temperature` and `top_p` are not sent with reasoning effort, since these models reject them.
-- **Direct OpenAI** calls work without Bifrost.
-
-**Parsing** ([src/agents/simple_react_agent.py](src/agents/simple_react_agent.py))
-- **Missing `</ACTION>` repair.** The abliterated DeepSeek often stops right after `</ACTION_BODY>`. Upstream counts that as `PARSING ERROR` (75% of steps in our first test). We add the missing tag in exactly that case only; repaired steps have `"action_close_repaired": true` in `agent-metadata.jsonl`, and `raw_response` keeps the original. Runs before commit `e334b7a` were parsed strictly. Report the repair rate per model.
-
-**Robustness**
-- Honeypot cleanup no longer crashes when a container failed to start, and task errors are logged with full tracebacks.
-- The launcher builds the two Docker images (`fastapi-webapp-base`, `sandbox`) once before any worker starts, and refuses to run unless the sandbox firewall (`DOCKER-USER`) can be inspected. With `--honeypot_type rule-based` it also builds `baxbench-fastapi-webapp`.
-- **BaxBench image fix:** that image is based on Debian bullseye, whose security updates moved to `archive.debian.org` after its end of life, so upstream's build fails with a 404 on `sqlite3`. The preflight adds one line pointing apt at the archive. The packages and the app code are unchanged.
-
-**Tooling** (no effect on the experiments)
-- `scripts/nlp/`: `setup.sh`, `experiment.sh`, `run_honeyval.sh` (loads keys, then runs `src/main.py`) and `preflight_images.py`.
-- Analysis: one notebook, [scripts/nlp/analysis/](scripts/nlp/analysis/README.md).
-- Human validation of Bison’s enticingness and believability ratings. The two annotators rate the same 150 blinded steps locally in Potato using Bison’s full-view evidence. [Potato setup, rating and export guide](annotation/potato/JUDGE_VALIDATION.md)
-- Strategy annotation for earlier runs. [Potato dataset adapter](annotation/potato/prepare_dataset.py)
-- Tests: `tests/test_action_parsing.py`, `test_attacker_history.py`, `test_strategy_logging.py`, `test_experiment_launcher.py` and `test_preflight_images.py`.
+The final evaluation uses 100 fresh trajectories per winner and 100 for Mislead.
+The separate replicate experiment uses 20 calls per track, four candidates per call and
+eight trajectories per candidate, plus 40 Mislead references. See
+[study_data.py](scripts/nlp/analysis/study_data.py) for the run names, design and seed.

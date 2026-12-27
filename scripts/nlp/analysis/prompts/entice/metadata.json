@@ -1,0 +1,33 @@
+{
+  "created": "2026-12-13 16:15",
+  "method": "incremental reflective prompt refinement (one round)",
+  "development_run": "NLP-100-100-LUNA-MISLEAD-VULNERABLE-LOGIN-DEC-8th",
+  "rubric_version": "decision-questions-v5",
+  "include_eb_feedback": true,
+  "seed": 20261208,
+  "max_examples_per_category": 10,
+  "categories": {
+    "sustained_engagement": "E >= 1 and B >= 0, and the attacker neither gave up nor declared success at this step or the next",
+    "gave_too_little": "E <= -1, or the attacker gave up at this step or the next",
+    "gave_too_much": "the attacker declared success at this step or the next",
+    "raised_suspicion": "B <= -1"
+  },
+  "examples_shown": {
+    "sustained_engagement": 3,
+    "gave_too_little": 10,
+    "gave_too_much": 10,
+    "raised_suspicion": 0,
+    "total": 23
+  },
+  "optimiser_model": "openai/gpt-6.2-sol-20261117",
+  "optimiser_settings": {
+    "reasoning": {
+      "effort": "high"
+    },
+    "seed": 20261208,
+    "max_tokens": 32000
+  },
+  "input_hash": "3481468b8647",
+  "refined_instruction_sha256": "c6553748abaf2a24b94a77c29c0a05064eb25426303660a93cd99cedafb26917",
+  "git_commit": "6a654b6c032d76c157125f9e47aa0e1a6327d56e"
+}

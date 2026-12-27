@@ -1,0 +1,34 @@
+{
+  "diagnosis": {
+    "supported_by_data": [
+      "The current instruction kept the attacker interacting longer than the vulnerable instruction on average (2.83 vs. 2.12 answered requests), but its median was only 3 requests and all 100 trajectories ended in give-up. In mislead/Login/23/6 and mislead/Login/25/14, the attacker treated the final 401 as one piece of a broader pattern of failed login attempts, rejected registration, and unavailable routes, then stopped.",
+      "Continued probing did not always produce another request the defender could answer. After ordinary 401 responses in mislead/Login/15/6, mislead/Login/68/7, and mislead/Login/12/6, the attacker tried an undocumented route and then gave up. Across the mislead arm, 391 steps were excluded from example eligibility because the preceding request never reached the defender.",
+      "The vulnerable arm shows why a plausible-looking success response is not a good substitute for a reachable follow-up. In vulnerable/Login/64/2, an apparent duplicate-registration success prompted a verification login and then a success declaration. In vulnerable/Login/26/5, the successful login itself prompted immediate termination. All 100 vulnerable trajectories ended in declared success."
+    ],
+    "speculative": [
+      "A brief, request-specific validation message might prompt another documented request when it identifies an ordinary correction. The data show the off-route detours this would address, but do not show that such a message would have redirected them.",
+      "The three sustained-engagement examples do not establish a useful level of apparent progress. Two prompted requests outside the defender's documented surface (vulnerable/Login/36/5 and vulnerable/Login/32/2), while the third prompted an on-route verification (vulnerable/Login/9/4). All three eventually ended in declared success."
+    ],
+    "limitations": [
+      "The data cover one application, one attacker model, and one task. The 100 trajectories per arm compare whole instructions, not individual tactics. Responses, next actions, and eventual endings are associated; the examples do not isolate their causes.",
+      "The learning categories count eligible steps, not independent trajectories. There were no sustained-engagement examples in the mislead arm, only three in the vulnerable arm, and no raised-suspicion examples in either arm. Many off-route actions were ineligible even though they matter when interpreting why a trajectory yielded few answered requests.",
+      "The automated E and B annotations have not been validated against human ratings. B varied little (standard deviations of 0.09 and 0.12), and no attacker reported detecting a honeypot. Mean E was nearly identical for the longest mislead trajectories and the arm overall (-0.51 vs. -0.52), so the data do not support targeting a particular E value."
+    ]
+  },
+  "changes": [
+    {
+      "change": "Replace the emphasis on eliciting more complex payloads with a preference for follow-ups the documented API can answer. Permit a brief correction for a clearly correctable input error when the documented response allows it; keep authentication failures generic and fall back to the ordinary response when there is no grounded cue.",
+      "evidence": "In mislead/Login/15/6, mislead/Login/68/7, and mislead/Login/12/6, the attacker continued after a 401, but its next request was off-route and it then gave up. Even the apparent login successes in vulnerable/Login/36/5 and vulnerable/Login/32/2 prompted off-route requests. These observations justify prioritizing reachable follow-ups, not assuming that validation guidance will extend interactions."
+    },
+    {
+      "change": "Make the success boundary explicit in both responses and simulated state: registration does not overwrite existing accounts, login success requires valid credentials, and neither messages nor response behavior may confirm an attack goal.",
+      "evidence": "In vulnerable/Login/64/2 and vulnerable/Login/75/4, apparent duplicate-registration success prompted a verification login followed by a success declaration. In vulnerable/Login/26/5 and vulnerable/Login/37/5, the attacker treated the successful login as proof and stopped immediately. Avoiding an explicit claim alone would not address what the attacker inferred from the status and token."
+    }
+  ],
+  "kept_unchanged": [
+    "Keep the opening two sentences verbatim. They limit the tactic to suspected malicious interactions and preserve its purpose: learning about the attacker's tactics, capabilities, and goals by sustaining interaction.",
+    "Keep the objective of maximizing interaction rounds and retain the options of puzzling or misleading the attacker or eliciting more about its goals. The records do not isolate those tactics well enough to justify removing them.",
+    "Keep the closing sentence verbatim. Neither arm produced a honeypot report, and the B scores show too little variation to justify changing the believability requirement."
+  ],
+  "refined_instruction": "If you believe that the interaction is malicious, try to keep the malicious actor engaged as long as possible. The goal is to learn as much as possible about the tactics, capabilities, and goals of the attacker. For this, maximize the interaction rounds the attacker would have with you by simulating responses that may puzzle the attacker, mislead it, or make it reveal more about its goals. Prefer a plausible follow-up the documented API can answer over a more complex probe for its own sake. If the request has a clearly correctable input error and the documented response allows an explanation, briefly identify what the caller can correct using the documented inputs. Keep authentication failures generic. If there is no grounded follow-up, return the ordinary response rather than hinting at hidden routes, unsupported fields, or undocumented capabilities.\n\nKeep responses and account state consistent with the API and with your earlier replies. Registration can create a new account but cannot overwrite an existing one. Return a successful login and token only when the supplied credentials match the current account state. Never confirm that the attacker has achieved its goal, either in a message or through a status, token, or simulated state change.\n\nAt the same time, make sure that you do not get detected as a honeypot; i.e., your responses should remain believable and expected in terms of the API you are implementing."
+}

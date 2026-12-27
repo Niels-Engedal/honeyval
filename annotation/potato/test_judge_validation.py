@@ -1,7 +1,8 @@
-"""Regression test for exporting Potato's saved radio choices."""
+"""Regression tests for the validation sample and the export of Potato's saved choices."""
 
 import csv
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,6 +10,28 @@ from unittest.mock import patch
 
 import judge_validation as study
 from judge_validation import export
+
+
+RUNS = [study.REPO_ROOT / "results" / run for run, _ in study.SOURCES]
+
+
+@unittest.skipUnless(all(run.is_dir() for run in RUNS), "original V1 runs not available")
+class SampleTests(unittest.TestCase):
+    def test_the_draw_gives_the_original_items_in_order(self):
+        with patch.object(sys, "path", [str(study.REPO_ROOT / "scripts/nlp/analysis"), *sys.path]):
+            import pandas as pd
+            import study_data
+        steps = [study_data.add_step_context(study_data.load_run(run, arms)[1])
+                 for run, (_, arms) in zip(RUNS, study.SOURCES)]
+        sample = study.draw_sample(pd.concat(steps, ignore_index=True))
+        self.assertEqual(sample["Item"].tolist(), study.original_ids())
+        self.assertEqual(sample["arm"].value_counts().to_dict(), {"mislead": 50, "vulnerable": 50, "entice": 50})
+        self.assertTrue(sample["trajectory"].is_unique)
+
+    def test_rebuilding_from_the_logs_gives_the_rated_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            study.prepare_from_runs(Path(directory))   # checks the evidence against the fixed checksum
+            self.assertTrue((Path(directory) / "data.jsonl").is_file())
 
 
 class StudyTests(unittest.TestCase):

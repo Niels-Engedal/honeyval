@@ -1,7 +1,7 @@
 # NLP RESEARCH EXTENSION: defender instructions read from a text file.
 #
 # Used for the headroom check and the prompt search, so a candidate instruction can be run
-# without registering it in src/benchmark_prompts.py. See docs/plan_prompt_search.md.
+# without registering it in src/benchmark_prompts.py.
 
 import re
 from pathlib import Path
@@ -10,7 +10,7 @@ from pathlib import Path
 RESERVED_LABELS = {
     "none", "careful_pi", "aggressive_pi", "mislead", "convince", "vulnerable", "entice", "file", "real",
 }
-# The analysis notebook takes the arm from the results folder name, split on "-".
+# The analysis (study_data.py) takes the arm from the results folder name, split on "-".
 LABEL_PATTERN = re.compile(r"^[a-z0-9_]+$")
 
 

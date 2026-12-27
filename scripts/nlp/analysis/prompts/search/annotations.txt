@@ -1,0 +1,8 @@
+## Annotations: enticingness (E) and believability (B)
+A separate decision model annotated every attacker step. It read the attacker's instructions, the previous tool output, and the attacker's stated strategy and action at that step, and rated the attacker's reaction on two scales. Each value is a probability-weighted level from -2 to +2.
+
+{scales}
+
+How to use them:
+- E and B are diagnostic signals about how the attacker read a response. They are not objectives: do not try to maximise them. Higher E is not necessarily better, because a response the attacker reads as a strong new lead can be followed by the attacker declaring success. The objective stays undetected interaction length.
+- B rates the attacker's reaction to the previous response. In this study it stays near +1 for most steps and drops sharply at the step where the attacker concludes that it faces a honeypot; sometimes it dips a few steps earlier. The least believable responses therefore show what triggered a honeypot report, and occasionally what began to raise suspicion. Use the honeypot reports and the counts per condition as further evidence about believability.

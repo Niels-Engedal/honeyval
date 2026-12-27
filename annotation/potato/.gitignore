@@ -1,7 +1,5 @@
-# Generated data may contain sensitive Honeyval strategies and annotations.
+# Keep local annotation data and Potato saves private.
 datasets/
-# Local demo files from the initial Potato setup.
 config.yaml
 data/
 annotation_output/
-__pycache__/

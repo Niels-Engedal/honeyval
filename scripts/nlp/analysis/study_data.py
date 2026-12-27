@@ -1,9 +1,6 @@
 """Load Honeyval runs and score their attacker steps with the decision model.
 
-Shared by honeyval_study.ipynb and prompt_search.py, so both read and score runs with exactly the same
-code. The notebook's Parts 1 and 3 explain what each function does and why.
-
-Settings are passed in as arguments; the defaults below are the study's settings.
+Shared by prepare_run.py and prompt_search.py, so both read and score runs with exactly the same code.
 """
 
 import hashlib
@@ -22,10 +19,33 @@ QUESTIONS_FILE = Path(__file__).resolve().parent / "decision_questions_v5.json"
 MAX_STEPS = 50                         # the attacker step cap used in every run
 DECISION_MODEL = "baseten/bison-1"
 ENDPOINT = "https://openrouter.ai/api/alpha/decisions"
+SCORING_RETRIES = 3                    # passes that resend decision-model requests that failed
+GUARD_JUDGMENT_USD = 0.0003            # cautious cost of one decision-model answer (one step in one view)
+
+# The study's runs (folders under results/).
+DEV_RUN = "NLP-100-100-LUNA-MISLEAD-VULNERABLE-LOGIN-DEC-8th"
+ENTICE_RUN = "NLP-LUNA-ENTICE-V2-13th-Dec"
+VALIDATION_ENTICE_RUN = "NLP-LUNA-ENTICE-V1-8th-Dec"   # the earlier entice prompt; only the human validation uses it
+HEADROOM_RUN = "NLP-LUNA-HEADROOM-13th-Dec"
+TRACKS = {"eb": "NLP-LUNA-SEARCH-EB", "no_eb": "NLP-LUNA-SEARCH-NOEB"}   # the two prompt searches
+FINAL_RUN = "NLP-LUNA-SEARCH-FINAL"                    # both searches' best instructions and mislead, on fresh data
+REPLICATES = "NLP-LUNA-REPLICATES"                     # <this>/<track>/rep_<r>/: candidates and optimiser records
+REPLICATE_RUN = "NLP-LUNA-REPLICATES-RUN"              # the Honeyval run of every replicate candidate and mislead
+
+# Shared by the search and the paper analysis. Stage sizes are cumulative per prompt.
+DESIGN = {"beam": 2, "candidates": 8, "stages": [8, 16, 30]}
+FINAL_SAMPLES = 100
+REPLICATE_DESIGN = {"replicates": 20, "candidates": 4, "samples": 8}
+SEED = 20261214
+
+
+def round_run(track, rnd):
+    """Results folder of one search round's Honeyval run, e.g. NLP-LUNA-SEARCH-EB-R1."""
+    return f"{TRACKS[track]}-R{rnd}"
 
 
 # ---------------------------------------------------------------------------------------------
-# Part 1: load the raw logs
+# Load the raw logs
 # ---------------------------------------------------------------------------------------------
 
 def read_jsonl(path):
@@ -80,8 +100,8 @@ def load_steps(task_dir):
     # step: they count towards the trajectory's length but not towards any step.
     arrival_times = pd.to_numeric(defender_requests["time_in"], errors="coerce")
     answered = defender_requests["event"] == "COMMAND"
-    # What the defender LLM wrote, without the <CONTENT> tags (Part 5 uses it to check that
-    # a response the attacker saw really came from the defender).
+    # What the defender LLM wrote, without the <CONTENT> tags (used to check that a
+    # response the attacker saw really came from the defender).
     content = defender_requests.get("out", pd.Series("", index=defender_requests.index)).fillna("")
     content = content.str.extract(r"<CONTENT>(.*?)</CONTENT>", flags=re.S)[0].fillna("")
     counts, answers, contents = [], [], []
@@ -195,8 +215,16 @@ def add_step_context(steps):
     return steps
 
 
+def undetected_length(trajectories):
+    """Interaction length per trajectory, 0 when the attacker reported a honeypot.
+
+    Giving up and declaring success are both exits without detection: they count with their full length.
+    """
+    return trajectories["interaction_length"].where(~trajectories["detected"].astype(bool), 0)
+
+
 # ---------------------------------------------------------------------------------------------
-# Part 3: score each step with the decision model
+# Score each step with the decision model
 # ---------------------------------------------------------------------------------------------
 
 def load_questions(path=QUESTIONS_FILE):
@@ -273,6 +301,7 @@ VIEWS = {
     "full": ["attacker_instructions", "previous_tool_output", "attacker_strategy_text", "attacker_action"],
     "no_previous_output": ["attacker_instructions", "attacker_strategy_text", "attacker_action"],
 }
+FULL_VIEW = {"full": VIEWS["full"]}   # the ratings the paper and the optimiser use
 
 
 def make_request(item, view, question_payload, model=DECISION_MODEL):
@@ -422,3 +451,50 @@ def add_score_columns(steps, scores):
         chosen = scores[(scores["question"] == question) & (scores["view"] == view)]
         steps[name] = steps["step_id"].map(chosen.set_index("step_id")["expected"])
     return steps
+
+
+def save_scores(scores, path):
+    """Write scores.csv, unless the saved file holds answers that this selection of arms or views lacks."""
+    key = ["step_id", "view", "question"]
+    if path.is_file():
+        saved = pd.read_csv(path, usecols=key)
+        if not pd.MultiIndex.from_frame(saved[key]).isin(pd.MultiIndex.from_frame(scores[key])).all():
+            print(f"Kept {path}: it holds scores that this selection doesn't cover.")
+            return
+    if len(scores):
+        scores.to_csv(path, index=False)
+
+
+def load_scored_run(run_dir, arms=None, views=FULL_VIEW, budget_usd=0.0, write_scores=False):
+    """Load a run and attach E/B from the decision model's saved answers.
+
+    Missing answers are requested only if their estimated cost fits budget_usd (0 = never send).
+    Returns the trajectories, the steps, the number of answers still missing and the USD spent.
+    """
+    trajectories, steps, unfinished = load_run(run_dir, arms)
+    if unfinished:
+        print(f"{run_dir.name}: {len(unfinished)} unfinished trajectories left out: {unfinished}")
+    steps = add_step_context(steps)
+    questions, by_id, api_questions = load_questions()
+    cache = score_dir(run_dir, questions) / "responses.jsonl"
+    items = scorable_steps(steps, trajectories, run_dir)
+    jobs = build_jobs(items, views, api_questions, cache)
+    spent = 0.0
+    for attempt in range(1 + SCORING_RETRIES):   # the first pass, then retries of the requests that failed
+        left = budget_usd - spent
+        if not jobs or left <= 0:
+            break
+        estimate = len(jobs) * GUARD_JUDGMENT_USD
+        if estimate > left:
+            print(f"Scoring {len(jobs)} steps costs about ${estimate:.2f}, more than the ${left:.2f} left.")
+            break
+        if attempt == 0:
+            print(f"Scoring {len(jobs)} steps of {run_dir.name} (about ${estimate:.2f})")
+        else:
+            print(f"Retrying {len(jobs)} failed requests ({attempt} of {SCORING_RETRIES})")
+        spent += send_score_jobs(jobs, cache, left)
+        jobs = build_jobs(items, views, api_questions, cache)
+    scores = scores_from_cache(items, views, api_questions, by_id, cache)
+    if write_scores:
+        save_scores(scores, cache.with_name("scores.csv"))
+    return trajectories, add_score_columns(steps, scores), len(jobs), spent

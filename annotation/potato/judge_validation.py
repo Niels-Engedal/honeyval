@@ -14,6 +14,7 @@ from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
 STUDY_NAME = "potato_judge_validation"
 ITEM_COUNT = 150
+SAMPLE_SEED = 20261209
 SAMPLE_SHA256 = "b6fdabadfd84e566114be810d14ac255170a092578a5e8a66d4c3b0ce9282846"
 ITEM_IDS_SHA256 = "6c1d82260142ac3cb0afe3fc2f8bde1d1de0e31c15d5732980d3bf933191a1b8"
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -34,12 +35,12 @@ RATING_FIELDS = {"enticingness": "Human E", "believability": "Human B"}
 
 
 def item_id(step_id: str) -> str:
-    """Reproduce the original blinded ID, including the two run names and sampling seed."""
-    return hashlib.sha256(f"{DEV_RUN}/{ENTICE_RUN}/20261209/{step_id}".encode()).hexdigest()[:12]
+    """The blinded ID of a step, from the two run names, the sampling seed and the step."""
+    return hashlib.sha256(f"{DEV_RUN}/{ENTICE_RUN}/{SAMPLE_SEED}/{step_id}".encode()).hexdigest()[:12]
 
 
 def original_ids() -> list[str]:
-    """Use only the blinded Item column to recover the original order, without resampling."""
+    """The 150 blinded IDs in their original order, from the shared ratings."""
     path = SHARED_RATINGS / f"human_ratings_{ITEM_COUNT}_A.csv"
     with path.open(encoding="utf-8-sig", newline="") as stream:
         ids = [row["Item"] for row in csv.DictReader(stream)]
@@ -48,32 +49,53 @@ def original_ids() -> list[str]:
     return ids
 
 
+def draw_sample(steps):
+    """Draw the validation sample: 50 trajectories per condition and one intermediate step from each.
+
+    mislead and entice are drawn together and vulnerable after them, as in the original draw. The seeded
+    result depends on that grouping and on the order of the rows.
+    """
+    import pandas as pd   # not needed to run Potato
+
+    eligible = steps[(steps["step"] > 1) & ~steps["is_last_step"] & steps["strategy"].fillna("").str.strip().ne("")]
+    drawn = []
+    for arms in (["mislead", "entice"], ["vulnerable"]):
+        rows = eligible[eligible["arm"].isin(arms)].sort_values("step_id")
+        rows = rows.assign(arm=pd.Categorical(rows["arm"], categories=arms))
+        one_step = rows.groupby("trajectory", sort=True).sample(n=1, random_state=SAMPLE_SEED)
+        drawn.append(one_step.groupby("arm", observed=True).sample(n=50, random_state=SAMPLE_SEED))
+    sample = pd.concat(drawn, ignore_index=True).sample(frac=1, random_state=SAMPLE_SEED)
+    return sample.assign(Item=sample["step_id"].map(item_id))
+
+
 def prepare_from_runs(study_dir: Path) -> None:
-    """Reconstruct only the four blinded fields from local logs. No model calls."""
+    """Draw the sample from the original logs and keep only the four blinded fields. No model calls."""
     sys.path.insert(0, str(REPO_ROOT / "scripts/nlp/analysis"))
     try:
+        import pandas as pd
         import study_data
     except ModuleNotFoundError as error:
         raise ValueError("Rebuilding from logs requires the honeyval environment or "
                          "uv run --no-project --with pandas --with requests annotation/potato/judge_validation.py start") from error
     finally:
         sys.path.pop(0)
-    ids = original_ids()
-    items = {}
+    runs = {}
     for run, arms in SOURCES:
         folder = REPO_ROOT / "results" / run
         trajectories, steps, _ = study_data.load_run(folder, arms)
-        steps = study_data.add_step_context(steps)
-        steps["Item"] = steps["step_id"].map(item_id)
-        selected = steps[steps["Item"].isin(ids)]
-        subset = trajectories[trajectories["trajectory"].isin(selected["trajectory"])]
-        evidence = study_data.scorable_steps(selected, subset, folder)
-        for _, row in evidence.iterrows():
+        runs[folder] = trajectories, study_data.add_step_context(steps)
+    sample = draw_sample(pd.concat([steps for _, steps in runs.values()], ignore_index=True))
+    if sample["Item"].tolist() != original_ids():
+        raise ValueError("The logs don't give the original V1 sample. Import the verified sample ZIP instead.")
+
+    items = {}
+    for folder, (trajectories, _) in runs.items():
+        subset = trajectories[trajectories["trajectory"].isin(sample["trajectory"])]
+        selected = sample[sample["trajectory"].isin(subset["trajectory"])]
+        for _, row in study_data.scorable_steps(selected, subset, folder).iterrows():
             fields = dict(zip(EVIDENCE_FIELDS, row[study_data.VIEWS["full"]], strict=True))
             items[row["Item"]] = {"id": row["Item"], **fields}
-    if set(items) != set(ids):
-        raise ValueError("Missing original V1 steps. Import the verified sample ZIP instead.")
-    install_sample(study_dir, "".join(json.dumps(items[i], ensure_ascii=False) + "\n" for i in ids))
+    install_sample(study_dir, "".join(json.dumps(items[i], ensure_ascii=False) + "\n" for i in sample["Item"]))
 
 
 def configure_instruction_panel(config: dict) -> bool:
@@ -92,12 +114,12 @@ def prepare(analysis_dir: Path) -> None:
     for rater in ANNOTATORS:
         path = analysis_dir / f"human_ratings_{ITEM_COUNT}_{rater}.csv"
         with path.open(encoding="utf-8-sig", newline="") as stream:
-            # The notebook prefixes formula-like text and literal leading quotes for CSV readers.
+            # The sheets prefix formula-like text and literal leading quotes for CSV readers.
             rows = [{"id": row["Item"], **{key: row[column].removeprefix("'")
                                           for key, column in EVIDENCE_FIELDS.items()}}
                     for row in csv.DictReader(stream)]
         if items is not None and items != rows:
-            raise ValueError("Both notebook sheets must contain the same evidence in the same order.")
+            raise ValueError("Both sheets must contain the same evidence in the same order.")
         items = rows
     ids = {item["id"] for item in items}
     if len(items) != ITEM_COUNT or len(ids) != ITEM_COUNT or "" in ids:
@@ -294,8 +316,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     study_dir = ANALYSIS_DIR / STUDY_NAME
-    commands.add_parser("prepare", help="Build a study beside the notebook's blinded sheets.").add_argument(
-        "directory", nargs="?", type=Path, default=ANALYSIS_DIR, help="Directory with full-view notebook sheets"
+    commands.add_parser("prepare", help="Build a study beside the blinded sheets.").add_argument(
+        "directory", nargs="?", type=Path, default=ANALYSIS_DIR, help="Directory with the full-view sheets"
     )
     commands.add_parser("bundle", help="Package the fixed blinded sample for another clone.").add_argument(
         "directory", nargs="?", type=Path, help="Prepared Potato study directory"
@@ -304,7 +326,7 @@ def main() -> None:
         "archive", type=Path, help="Blinded sample ZIP"
     )
     commands.add_parser("start", help="Start Potato for this clone's local study.")
-    export_parser = commands.add_parser("export", help="Convert separate Potato saves to notebook CSVs.")
+    export_parser = commands.add_parser("export", help="Convert separate Potato saves to CSVs.")
     export_parser.add_argument(
         "directory", nargs="?", type=Path, help="Prepared Potato study directory"
     )
