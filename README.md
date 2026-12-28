@@ -1,8 +1,13 @@
 # Honeyval NLP study
 
-This fork of [Honeyval](https://github.com/google-research/honeyval) studies how enticingness (E)
-and believability (B) relate to interaction length. We compared two ways of choosing examples
-for a prompt optimiser, then evaluated the winning defender instructions against Mislead.
+We used [Honeyval](https://github.com/google-research/honeyval) to study when an LLM agent
+gives up while interacting with a simulated login service. We scored the agent’s descriptions
+of its progress towards its goal (enticingness, E) and the authenticity of the service
+(believability, B).
+
+Higher E predicted a lower chance of giving up at the next step. We also tested whether
+using E and B to select examples for a prompt optimiser prolonged interactions. In the
+final evaluation, neither search winner outperformed the original Mislead instruction.
 
 - [Reproduce the paper](#reproduce-the-paper) from the included tables.
 - [Check human agreement](#human-validation) with the two sets of blinded ratings.
@@ -10,10 +15,16 @@ for a prompt optimiser, then evaluated the winning defender instructions against
 
 ## Reproduce the paper
 
+The repository includes all inputs for the analysis. From the repository root, create
+the environment once and activate it.
+
+```bash
+conda env create -f env.yaml
+conda activate honeyval
+```
+
 Open [paper_figures.ipynb](scripts/nlp/analysis/paper_figures.ipynb) with the `honeyval` kernel
-and run all cells. For a first install, run `conda env create -f env.yaml` from the repository
-root and activate it with `conda activate honeyval`. The notebook runs offline.
-A fresh clone includes the inputs. You can skip `prepare_run.py`, Docker and API setup.
+and run all cells. The notebook runs offline without Docker or API keys.
 
 ### Tables and figures
 
@@ -21,16 +32,17 @@ The notebook writes six PNGs and two CSVs to [results/paper/](results/paper/).
 
 | Manuscript | Figure |
 |---|---|
-| Figure 3 · H1 and exploratory H1b | [Enticingness and termination](results/paper/figure1_enticement_and_giving_up.png) |
-| Figure 4 · H2, H3 and H4 | [Optimisation](results/paper/figure2_optimisation.png) |
-| Appendix D | [Search and headroom](results/paper/figure3_search_and_headroom.png) |
+| Figure 2 · Human validation | [Agreement](results/paper/figureS3_human_validation.png) |
+| Figure 4 · H1 and exploratory H1b | [Enticingness and termination](results/paper/figure1_enticement_and_giving_up.png) |
+| Figure 5 · H2, H3 and H4 | [Optimisation](results/paper/figure2_optimisation.png) |
 | Appendix C | [Hazard models](results/paper/figureS1_hazard_model_fit.png) |
 | Appendix C | [Prompt comparisons](results/paper/figureS2_prompt_model_fit.png) |
-| Human validation | [Agreement](results/paper/figureS3_human_validation.png) |
+| Appendix D | [Search and headroom](results/paper/figure3_search_and_headroom.png) |
 
-The [hypothesis tests](results/paper/table1_hypotheses.csv) correspond to Table 2. We originally planned a two-sided H4 test.
-After reviewing the initial results, we adopted one-sided tests and revised which hypotheses
-entered the Holm correction. It covers H1–H4 and excludes exploratory H1b.
+The [tests listed in Table 2](results/paper/table1_hypotheses.csv) are one-sided.
+We apply the Holm correction to H1–H4, excluding exploratory H1b. The 95% confidence
+bounds for H1, H1b, H2 and H3 are one-sided and unadjusted. H4 uses a permutation
+test on optimiser call means.
 
 [Assumption checks](results/paper/assumption_checks.csv) include the two-sided Wald test of E × centred step from each hazard
 model, four separate curvature checks per model and the diagnostics for H2–H4.
@@ -77,12 +89,13 @@ ratings before interpreting a local rebuild. Keep private files out of Git.
 
 ## Human validation
 
-Section 7 uses the [two blinded rating sheets and model counts](annotation/potato/ratings/full_view/v5/).
+Figure 2 uses the [two blinded rating sheets and model counts](annotation/potato/ratings/full_view/v5/).
 The 150 items include one intermediate step per trajectory, 50 each from Mislead, Vulnerable
 and **Entice V1**. [draw_sample](annotation/potato/judge_validation.py) uses seed 20261209.
 V1 and V2 reuse some step IDs for different observations.
 
-`model_counts.csv` records the four human–Bison tables from the saved Figure S3 panels C–F.
+`model_counts.csv` records the four human–Bison tables from panels C–F of the original
+validation plot (now Figure 2).
 Each percentage rounded to one decimal place identifies a unique count out of 150.
 Rows give the human category and columns give Bison’s most likely category. The notebook
 checks the totals against the human sheets. With complete local v5 `scores.csv` files for
