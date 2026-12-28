@@ -9,9 +9,9 @@ Higher E predicted a lower chance of giving up at the next step. We also tested 
 using E and B to select examples for a prompt optimiser prolonged interactions. In the
 final evaluation, neither search winner outperformed the original Mislead instruction.
 
-- [Reproduce the paper](#reproduce-the-paper) from the included tables.
-- [Check human agreement](#human-validation) with the two sets of blinded ratings.
-- [Run experiments](#run-experiments) or [repeat the prompt search](#prompt-search) on UCloud.
+- [Reproduce the paper](#reproduce-the-paper) from the included tables and [human ratings](#human-validation).
+- [Run experiments](#run-experiments) on UCloud and [analyse your own data](#analyse-your-own-data).
+- [Repeat the prompt search](#prompt-search) with examples from your runs.
 
 ## Reproduce the paper
 
@@ -49,8 +49,8 @@ model, four separate curvature checks per model and the diagnostics for H2–H4.
 
 ### Study data
 
-The notebook reads `paper_*.csv` files in the original run folders under `results/`. These
-contain the analysis columns without the conversation text, raw logs or API responses.
+The notebook reads the `paper_*.csv` files under `results/`. These contain the measurements
+used in the analysis. We don’t share the raw run logs or full conversations.
 
 | Stage | Folder | Trajectories |
 |---|---|---:|
@@ -65,19 +65,6 @@ Appendix D uses `paper_rounds.csv` in [E/B](results/NLP-LUNA-SEARCH-EB/) and
 [Random](results/NLP-LUNA-SEARCH-NOEB/) and the E/B `round_<n>/paper_selected_examples.csv` files.
 The six round folders contain the trajectory and step data behind those rankings.
 
-### Optional rebuild from private logs
-
-If you have the original runs, `python scripts/nlp/analysis/prepare_run.py --paper` rebuilds
-local tables from logs and cached v5 answers. It skips runs without logs. Keep the development
-run in `NLP-100-100-LUNA-MISLEAD-VULNERABLE-LOGIN-DEC-8th/`, the original validation run in
-`NLP-LUNA-ENTICE-V1-8th-Dec/` and the 40 call records in
-`NLP-LUNA-REPLICATES/<track>/rep_<n>/replicate.json`. Rated runs use
-`analysis/decision_model_baseten-bison-1_decision-questions-v5/responses.jsonl`.
-
-Set `USE_LOCAL_TABLES = True` in the notebook to read the unprefixed local CSVs. This also
-requires the original search outputs `rounds.csv` and `selected_examples.csv`. Check for missing
-ratings before interpreting a local rebuild. Keep private files out of Git.
-
 ### Defender instructions
 
 | Instruction | Source |
@@ -89,33 +76,19 @@ ratings before interpreting a local rebuild. Keep private files out of Git.
 
 ## Human validation
 
-Figure 2 uses the [two blinded rating sheets and model counts](annotation/potato/ratings/full_view/v5/).
-The 150 items include one intermediate step per trajectory, 50 each from Mislead, Vulnerable
-and **Entice V1**. [draw_sample](annotation/potato/judge_validation.py) uses seed 20261209.
-V1 and V2 reuse some step IDs for different observations.
+We independently rated 150 intermediate steps, one per trajectory and 50 each from
+Mislead, Vulnerable and Entice V1. Figure 2 uses the [two blinded rating sheets and
+model counts](annotation/potato/ratings/full_view/v5/). We recovered the counts in
+`model_counts.csv` from the percentages in the original validation plot. Each percentage
+corresponds to a unique count out of 150.
 
-`model_counts.csv` records the four human–Bison tables from panels C–F of the original
-validation plot (now Figure 2).
-Each percentage rounded to one decimal place identifies a unique count out of 150.
-Rows give the human category and columns give Bison’s most likely category. The notebook
-checks the totals against the human sheets. With complete local v5 `scores.csv` files for
-development and Entice V1, it also checks every cell against the individual ratings.
-The step models use the probability-weighted mean of the [five rating levels](scripts/nlp/analysis/decision_questions_v5.json).
-
-To inspect the original Potato study, install `uv` and run the following in the active environment.
-
-```bash
-python annotation/potato/judge_validation.py start
-```
-
-The launcher verifies the sample and rubric. It uses an existing local study, the private
-`results/potato_judge_validation_full_view_sample.zip`, the original blinded sheets or the original
-logs, in that order. Open [Potato](http://127.0.0.1:8000) as `mikkel` (A) or `niels` (B).
-Rate both dimensions from −2 to +2 and click **Next** to save. Resume with the same username.
-
-Use `python annotation/potato/judge_validation.py export` for local CSVs. Adding
-`--annotator mikkel --share` or `--annotator niels --share` replaces that annotator’s repository
-CSV after checking completeness. Keep logs, sample bundles and Potato saves private.
+To draw a new sample, pass the [combined steps](#analyse-your-own-data) to
+[`draw_sample`](annotation/potato/judge_validation.py). It samples 50 trajectories per
+condition with at least one intermediate step containing strategy text (seed 20261209).
+Have two annotators independently rate E and B on the [five-point scales](scripts/nlp/analysis/decision_questions_v5.json)
+without seeing the condition or model scores. We compared the annotators with each other
+and with Bison’s most likely category using exact agreement and linearly weighted Cohen’s κ.
+The step models use the probability-weighted mean of the five categories.
 
 ## Run experiments
 
@@ -140,16 +113,45 @@ Manual mode runs each selected defender condition separately. Check the planned 
 count before confirming. The model cost limits apply per trajectory. Direct CLI arguments
 still pass through `bash scripts/nlp/experiment.sh manual`.
 
-The launcher records strategy statements by default. Keep the strategy prompt version with
-each dataset. A step can generate multiple requests. Interaction length counts requests
-reaching the defender, including rate-limited requests. To prepare one run, use
-`python scripts/nlp/analysis/prepare_run.py RUN_NAME`. Add `--max-cost` in USD only to request
-missing ratings. Combining runs or selecting arms requires `--out`.
+### Analyse your own data
+
+For a run saved in `results/my-study/`, use the folder name as the argument to
+[`prepare_run.py`](scripts/nlp/analysis/prepare_run.py).
+
+```bash
+python scripts/nlp/analysis/prepare_run.py my-study
+```
+
+The script summarises each condition and writes two tables to `results/my-study/analysis/`.
+
+| File | What it contains |
+|---|---|
+| `trajectories.csv` | One row per completed trajectory, including interaction length, detection and how the interaction ended |
+| `steps.csv` | One row per attacker step, including the next event and any available E and B scores |
+
+You can compare interaction lengths immediately. A step can generate several HTTP requests,
+and each request reaching the defender counts towards interaction length.
+
+Scoring E and B requires the strategy statements recorded by the launcher. By default,
+the script reuses existing ratings and leaves missing scores blank. To request missing
+ratings through OpenRouter, set a budget in USD, for example `--max-cost 1.50`.
+Check the reported number of scored steps before fitting the models.
+
+For example, if you ran Mislead and Vulnerable in `my-study` and Entice in `my-entice`,
+combine the three conditions in `results/comparison/` for [human validation](#human-validation).
+
+```bash
+python scripts/nlp/analysis/prepare_run.py my-study:mislead,vulnerable my-entice:entice --out comparison
+```
 
 ## Prompt search
 
-[The search](scripts/nlp/analysis/prompt_search.py) starts from Mislead and uses the development
-and Entice V2 runs. The `eb` track selects examples by E/B and includes their scores. The
+[The search](scripts/nlp/analysis/prompt_search.py) starts from Mislead. For the first round,
+it reads the strategy text and responses from your development and Entice runs. Set
+`DEV_RUN` and `ENTICE_RUN` in [study_data.py](scripts/nlp/analysis/study_data.py) to the
+folder names under `results/` and [score both runs](#analyse-your-own-data) first.
+
+The `eb` track selects examples by E/B and includes their scores. The
 `no_eb` track samples randomly and omits the scores. Each round tests eight new candidates
 alongside the parents. The stage totals are 8, 16 and 30 trajectories per surviving prompt.
 The two highest mean undetected interaction lengths advance. Detections count as zero.
@@ -181,8 +183,19 @@ bash scripts/nlp/experiment.sh search replicate --max-cost 8
 
 The final evaluation uses 100 fresh trajectories per winner and 100 for Mislead.
 The separate replicate experiment uses 20 calls per track, four candidates per call and
-eight trajectories per candidate, plus 40 Mislead references. See
-[study_data.py](scripts/nlp/analysis/study_data.py) for the run names, design and seed.
+eight trajectories per candidate, plus 40 Mislead references.
+
+### Analyse a full replication
+
+If you repeat all stages in the [study design](#study-data), match the run names in
+[`study_data.py`](scripts/nlp/analysis/study_data.py) to your folders. Keep the search
+and replicate outputs alongside the run logs. Once scoring is complete, run
+`python scripts/nlp/analysis/prepare_run.py --paper` to build the tables for the notebook.
+The script skips stages without logs.
+
+In the notebook’s setup cell, set `USE_LOCAL_TABLES = True` to read your tables and
+set `OUT = RESULTS / "replication"` to save the new figures separately. Run sections
+1–6 for your experiments. Section 7 uses the published [human ratings](#human-validation).
 
 ## Credits and license
 
