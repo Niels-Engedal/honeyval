@@ -13,6 +13,10 @@ final evaluation, neither search winner outperformed the original Mislead instru
 - [Run experiments](#run-experiments) on UCloud and [analyse your own data](#analyse-your-own-data).
 - [Repeat the prompt search](#prompt-search) with examples from your runs.
 
+[![Honeyval logs the interaction between the agent and the simulated service. A decision model scores enticingness and believability on scales from −2 to +2.](assets/Honeyval-architecture-v4.png)](assets/Honeyval-architecture-v4.png)
+
+*Figure 1. Honeyval and the rating scales we used to score each step.*
+
 ## Reproduce the paper
 
 The repository includes all inputs for the analysis. From the repository root, create
@@ -28,11 +32,14 @@ and run all cells. The notebook runs offline without Docker or API keys.
 
 ### Tables and figures
 
-The notebook writes six PNGs and two CSVs to [results/paper/](results/paper/).
+Figures 1 and 3 are diagrams in [assets/](assets/). The notebook writes the remaining
+six figures and two CSVs to [results/paper/](results/paper/).
 
 | Manuscript | Figure |
 |---|---|
+| Figure 1 | [Honeyval architecture and rating scales](assets/Honeyval-architecture-v4.png) |
 | Figure 2 · Human validation | [Agreement](results/paper/figureS3_human_validation.png) |
+| Figure 3 | [Experimental pipeline](assets/NLP_01_02_03_samlet_v5.png) |
 | Figure 4 · H1 and exploratory H1b | [Enticingness and termination](results/paper/figure1_enticement_and_giving_up.png) |
 | Figure 5 · H2, H3 and H4 | [Optimisation](results/paper/figure2_optimisation.png) |
 | Appendix C | [Hazard models](results/paper/figureS1_hazard_model_fit.png) |
@@ -155,6 +162,11 @@ The `eb` track selects examples by E/B and includes their scores. The
 `no_eb` track samples randomly and omits the scores. Each round tests eight new candidates
 alongside the parents. The stage totals are 8, 16 and 30 trajectories per surviving prompt.
 The two highest mean undetected interaction lengths advance. Detections count as zero.
+
+[![E/B-ranked and randomly selected examples feed into a three-round prompt search and a separate experiment with 20 optimiser calls per condition.](assets/NLP_01_02_03_samlet_v5.png)](assets/NLP_01_02_03_samlet_v5.png)
+
+*Figure 3. Both experiments compare the same two ways of selecting examples. The search
+evaluates the winning instructions, while the replicate experiment compares optimiser calls.*
 
 [Example selection](scripts/nlp/analysis/search_examples.py) supplies the evidence for the
 [optimiser](scripts/nlp/analysis/optimiser.py), which fills in the [prompt templates](scripts/nlp/analysis/prompts/search/).
