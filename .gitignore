@@ -7,7 +7,7 @@ potato-annotation-env
 # MacOS specific
 *.DS_STORE
 
-# Generated experiment output can contain prompts, text, and credentials
+# Keep raw runs private. Only reviewed paper tables and figures are tracked under results/.
 /results/
 /logs/
 /analysis/

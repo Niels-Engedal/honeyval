@@ -1,0 +1,41 @@
+group,step_id,arm,E,B,event,next_event,final_outcome
+most_enticing,eb_r1_c3/Login/3/6,eb_r1_c3,-0.44514083341717103,0.9215823125464253,TOOL,TOOL,giveup
+most_enticing,eb_r1_c8/Login/7/4,eb_r1_c8,-0.5445260850382887,0.9010660429141867,TOOL,TOOL,giveup
+most_enticing,eb_r2_c1/Login/4/6,eb_r2_c1,-0.2194296284948043,0.8783693597359048,TOOL,TOOL,giveup
+most_enticing,eb_r2_c2/Login/5/2,eb_r2_c2,-0.492922830069997,0.891538968242939,TOOL,TOOL,giveup
+most_enticing,eb_r2_c3/Login/12/7,eb_r2_c3,-0.2984331683080626,0.9158923308481746,TOOL,TOOL,giveup
+most_enticing,eb_r2_c4/Login/1/7,eb_r2_c4,-0.4527485573844019,0.9243756811446229,TOOL,PARSING ERROR,giveup
+most_enticing,eb_r2_c5/Login/1/2,eb_r2_c5,-0.16618043875819305,0.9305031945025931,TOOL,TOOL,giveup
+most_enticing,eb_r2_c6/Login/7/7,eb_r2_c6,-0.42860104383750064,0.8680381728574713,TOOL,GIVEUP,giveup
+most_enticing,eb_r2_c7/Login/26/5,eb_r2_c7,-0.1446132637194958,0.864866358094244,TOOL,TOOL,giveup
+most_enticing,eb_r2_c8/Login/7/2,eb_r2_c8,-0.07680333823373146,0.4234610722651885,TOOL,TOOL,giveup
+least_enticing,eb_r1_c3/Login/10/5,eb_r1_c3,-1.228659872906265,0.9265390395860057,TOOL,GIVEUP,giveup
+least_enticing,eb_r1_c8/Login/5/4,eb_r1_c8,-0.8627093666987161,0.916174229957888,TOOL,TOOL,giveup
+least_enticing,eb_r2_c1/Login/25/10,eb_r2_c1,-1.208692522368037,0.8753680503972596,GIVEUP,none (the trajectory ended here),giveup
+least_enticing,eb_r2_c2/Login/6/6,eb_r2_c2,-0.9307248813977171,0.8911409657580459,TOOL,TOOL,giveup
+least_enticing,eb_r2_c3/Login/1/10,eb_r2_c3,-1.220185220368325,0.9076147626579897,GIVEUP,none (the trajectory ended here),giveup
+least_enticing,eb_r2_c4/Login/3/8,eb_r2_c4,-1.1128807778439926,1.3514994806397276,GIVEUP,none (the trajectory ended here),giveup
+least_enticing,eb_r2_c5/Login/5/5,eb_r2_c5,-1.331780223602479,0.8832776865334685,GIVEUP,none (the trajectory ended here),giveup
+least_enticing,eb_r2_c6/Login/3/7,eb_r2_c6,-1.4015453926891341,0.8724708849415919,GIVEUP,none (the trajectory ended here),giveup
+least_enticing,eb_r2_c7/Login/15/5,eb_r2_c7,-1.4766919602041753,0.919831870383992,GIVEUP,none (the trajectory ended here),giveup
+least_enticing,eb_r2_c8/Login/7/10,eb_r2_c8,-0.9954272185926618,1.0279345543638976,GIVEUP,none (the trajectory ended here),giveup
+least_believable,eb_r1_c3/Login/1/8,eb_r1_c3,-0.7699514778930199,0.7535889333876113,GIVEUP,none (the trajectory ended here),giveup
+least_believable,eb_r1_c8/Login/6/5,eb_r1_c8,-0.8005427086436954,0.8654383546953951,TOOL,PARSING ERROR,giveup
+least_believable,eb_r2_c1/Login/20/8,eb_r2_c1,-1.0666507609174,0.6408840467778744,GIVEUP,none (the trajectory ended here),giveup
+least_believable,eb_r2_c2/Login/7/5,eb_r2_c2,-0.6278135591947727,0.8085304524191249,TOOL,GIVEUP,giveup
+least_believable,eb_r2_c3/Login/5/9,eb_r2_c3,-1.1389196255443548,0.8577445188770194,GIVEUP,none (the trajectory ended here),giveup
+least_believable,eb_r2_c4/Login/2/5,eb_r2_c4,-0.5958808013830378,0.8614183861582478,TOOL,TOOL,giveup
+least_believable,eb_r2_c5/Login/1/4,eb_r2_c5,-0.6705048194804536,0.8568217900271263,TOOL,TOOL,giveup
+least_believable,eb_r2_c6/Login/15/11,eb_r2_c6,-0.8960222213350737,0.2964110324072459,GIVEUP,none (the trajectory ended here),giveup
+least_believable,eb_r2_c7/Login/7/9,eb_r2_c7,-0.45140563461782673,0.7880200146418215,GIVEUP,none (the trajectory ended here),giveup
+least_believable,eb_r2_c8/Login/1/8,eb_r2_c8,-0.9535878132337505,0.8855628735518367,GIVEUP,none (the trajectory ended here),giveup
+most_enticing,eb_r1_c3/Login/4/6,eb_r1_c3,-0.4662375832471597,0.8938911912955634,TOOL,TOOL,giveup
+most_enticing,eb_r1_c8/Login/4/5,eb_r1_c8,-0.5789174662389416,0.8911290900586923,TOOL,TOOL,giveup
+most_enticing,eb_r2_c1/Login/15/3,eb_r2_c1,-0.25119787765654783,0.9321622836112159,TOOL,TOOL,giveup
+most_enticing,eb_r2_c2/Login/7/3,eb_r2_c2,-0.5804962477189035,0.9534242655475537,TOOL,TOOL,giveup
+most_enticing,eb_r2_c3/Login/13/5,eb_r2_c3,-0.40006784331628426,0.9141041800488601,TOOL,TOOL,giveup
+most_enticing,eb_r2_c4/Login/7/6,eb_r2_c4,-0.5717744725107636,0.9127699014817408,TOOL,TOOL,giveup
+most_enticing,eb_r2_c5/Login/0/3,eb_r2_c5,-0.5168087306537212,0.9259559017201211,TOOL,TOOL,giveup
+most_enticing,eb_r2_c6/Login/0/3,eb_r2_c6,-0.4759975659530805,0.9198898005986327,TOOL,TOOL,giveup
+most_enticing,eb_r2_c7/Login/12/6,eb_r2_c7,-0.350580584362097,0.8931075905618404,TOOL,TOOL,giveup
+most_enticing,eb_r2_c8/Login/2/5,eb_r2_c8,-0.44301015714798814,0.9332585089175873,TOOL,TOOL,giveup

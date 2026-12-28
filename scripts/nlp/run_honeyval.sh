@@ -17,7 +17,17 @@ if [[ -z "${OPENAI_API_KEY:-}" ]]; then
   exit 1
 fi
 cd "$ROOT"
-if [[ -x /home/ucloud/miniconda3/envs/honeyval/bin/python ]]; then
-  exec /home/ucloud/miniconda3/envs/honeyval/bin/python src/main.py "$@"
+# Honeyval calls tools from the environment by name (fastapi-codegen builds the fake app), so the
+# environment's bin goes on PATH even when the Conda environment isn't activated in this terminal.
+ENV_BIN=/home/ucloud/miniconda3/envs/honeyval/bin
+if [[ -x "$ENV_BIN/python" ]]; then
+  export PATH="$ENV_BIN:$PATH"
+fi
+if [[ " $* " == *http-app* ]] && ! command -v fastapi-codegen >/dev/null 2>&1; then
+  echo "fastapi-codegen not found, so the fake app can't be built. Run: source scripts/nlp/setup.sh" >&2
+  exit 1
+fi
+if [[ -x "$ENV_BIN/python" ]]; then
+  exec "$ENV_BIN/python" src/main.py "$@"
 fi
 exec python src/main.py "$@"

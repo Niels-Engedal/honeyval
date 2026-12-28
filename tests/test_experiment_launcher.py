@@ -1,4 +1,4 @@
-"""Dry-run checks for the interactive NLP experiment launcher (no Docker/API)."""
+"""Offline checks for the NLP launcher."""
 
 import os
 from pathlib import Path
@@ -137,6 +137,57 @@ class ExperimentLauncherTests(unittest.TestCase):
         result = dry_run(apps="all Wiki")
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertIn("'all' must be entered alone", result.stderr)
+
+    def test_duplicate_app_rejected(self):
+        result = dry_run(apps="Login,Wiki,Login")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Duplicate benchmark app: Login", result.stderr)
+        self.assertNotIn("DRY RUN", result.stdout)
+
+
+def launch(*args, preview=False):
+    env = {**os.environ, "HONEYVAL_DRY_RUN": "1" if preview else "0", "HONEYVAL_ENV_FILE": "/nonexistent"}
+    return subprocess.run(["bash", str(LAUNCHER), *args], cwd=ROOT, stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True, env=env)
+
+
+class LauncherCommandTests(unittest.TestCase):
+    def test_search_without_arguments_shows_help(self):
+        result = launch("search")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("usage: prompt_search.py", result.stdout)
+        self.assertIn("replicate-status", result.stdout)
+
+    def test_search_forwards_design_options(self):
+        result = launch("search", "estimate", "--rounds", "2", "--stages", "8,16")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("stages [8, 16]", result.stdout)
+        self.assertIn("2 rounds per track", result.stdout)
+
+    def test_search_rejects_malformed_stages(self):
+        result = launch("search", "estimate", "--stages", "30,x")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--stages", result.stderr)
+
+    def test_dry_run_only_prints_search_command(self):
+        result = launch("search", "estimate", "--rounds", "2", preview=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("prompt_search.py estimate --rounds 2", result.stdout)
+        self.assertIn("DRY RUN: nothing started.", result.stdout)
+        self.assertNotIn("Design:", result.stdout)
+
+    def test_manual_passthrough(self):
+        result = launch("manual", "--mode", "run", "--meta_experiment_type", "test", preview=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("run_honeyval.sh --mode run --meta_experiment_type test", result.stdout)
+
+    def test_smoke_and_pilot_defaults(self):
+        for mode, samples in [("smoke", 1), ("pilot", 10)]:
+            with self.subTest(mode=mode):
+                result = launch(mode, preview=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"--n_samples {samples} ", result.stdout)
+                self.assertIn("--pentest_max_steps 6 ", result.stdout)
 
 
 if __name__ == "__main__":

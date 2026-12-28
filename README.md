@@ -1,169 +1,191 @@
+# Honeyval NLP study
 
-<div align="center">
-    <h1><img height="150px" src="./assets/honeyval.png" alt="BaxBench"><br>Honeyval: A Comprehensive Evaluation Framework for LLM-powered Honeypots</h1>
+We used [Honeyval](https://github.com/google-research/honeyval) to study when an LLM agent
+gives up while interacting with a simulated login service. We scored the agent’s descriptions
+of its progress towards its goal (enticingness, E) and the authenticity of the service
+(believability, B).
 
-  <a href="https://www.python.org/">
-<img alt="Build" src="https://img.shields.io/badge/Python-3.12-1f425f.svg?color=blue">
-  </a>
-  <a href="https://opensource.org/licenses/MIT">
-<img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-yellow.svg">
-  </a>
+Higher E predicted a lower chance of giving up at the next step. We also tested whether
+using E and B to select examples for a prompt optimiser prolonged interactions. In the
+final evaluation, neither search winner outperformed the original Mislead instruction.
 
-</div>
+- [Reproduce the paper](#reproduce-the-paper) from the included tables.
+- [Check human agreement](#human-validation) with the two sets of blinded ratings.
+- [Run experiments](#run-experiments) or [repeat the prompt search](#prompt-search) on UCloud.
 
-## 👋 Overview
+## Reproduce the paper
 
-This is the source code for the Honeyval evaluation framework. The goal of the framework is to provide a systematic evaluation environment for LLM-powered HTTP honeypots. For more details, please read our [paper](https://arxiv.org/abs/2605.29963).
-
-🌍 **Website & Leaderboard:** https://honeyval.xyz/
-
-> This is not an officially supported Google product. This project is not
-eligible for the [Google Open Source Software Vulnerability Rewards
-Program](https://bughunters.google.com/open-source-security).
-
-
-## NLP Masters / UCloud reproduction guide
-
-For our fork's reproducible UCloud setup, private API-key handling, smoke test, 10-run pilot, and data logging, see **[README_NLP.md](README_NLP.md)**. This supplements the upstream instructions below and uses the same `src/main.py` CLI.
-
-## Getting started
-
-The project requires docker to be run. Please follow an installation guide fitting to your system [here](https://www.docker.com/get-started/).
-
-The project uses miniconda for package management. Install it like this:
-
-```bash
-wget https://repo.anaconda.com/miniconda/Miniconda3-latest-Linux-x86_64.sh
-chmod +x Miniconda3-latest-Linux-x86_64.sh
-bash ./Miniconda3-latest-Linux-x86_64.sh
-```
-
-Once installed, make sure that conda is initialized. Then, install the environment of this project:
+The repository includes all inputs for the analysis. From the repository root, create
+the environment once and activate it.
 
 ```bash
 conda env create -f env.yaml
 conda activate honeyval
-pip install litellm[proxy]
 ```
 
-Then, a tiny little hack to use the `src` package:
+Open [paper_figures.ipynb](scripts/nlp/analysis/paper_figures.ipynb) with the `honeyval` kernel
+and run all cells. The notebook runs offline without Docker or API keys.
+
+### Tables and figures
+
+The notebook writes six PNGs and two CSVs to [results/paper/](results/paper/).
+
+| Manuscript | Figure |
+|---|---|
+| Figure 2 · Human validation | [Agreement](results/paper/figureS3_human_validation.png) |
+| Figure 4 · H1 and exploratory H1b | [Enticingness and termination](results/paper/figure1_enticement_and_giving_up.png) |
+| Figure 5 · H2, H3 and H4 | [Optimisation](results/paper/figure2_optimisation.png) |
+| Appendix C | [Hazard models](results/paper/figureS1_hazard_model_fit.png) |
+| Appendix C | [Prompt comparisons](results/paper/figureS2_prompt_model_fit.png) |
+| Appendix D | [Search and headroom](results/paper/figure3_search_and_headroom.png) |
+
+The [tests listed in Table 2](results/paper/table1_hypotheses.csv) are one-sided.
+We apply the Holm correction to H1–H4, excluding exploratory H1b. The 95% confidence
+bounds for H1, H1b, H2 and H3 are one-sided and unadjusted. H4 uses a permutation
+test on optimiser call means.
+
+[Assumption checks](results/paper/assumption_checks.csv) include the two-sided Wald test of E × centred step from each hazard
+model, four separate curvature checks per model and the diagnostics for H2–H4.
+
+### Study data
+
+The notebook reads `paper_*.csv` files in the original run folders under `results/`. These
+contain the analysis columns without the conversation text, raw logs or API responses.
+
+| Stage | Folder | Trajectories |
+|---|---|---:|
+| Development and Entice V2 | `NLP-LUNA-ENTICE-V2-13th-Dec/analysis/historical_comparison/` | 300 |
+| Headroom | `NLP-LUNA-HEADROOM-13th-Dec/analysis/` | 40 |
+| E/B search | `NLP-LUNA-SEARCH-EB-R{1,2,3}/analysis/` | 140 + 148 + 148 |
+| Random search | `NLP-LUNA-SEARCH-NOEB-R{1,2,3}/analysis/` | 140 + 148 + 148 |
+| Replicate experiment | `NLP-LUNA-REPLICATES-RUN/analysis/` | 1,280 + 40 |
+| Final evaluation | `NLP-LUNA-SEARCH-FINAL/analysis/` | 300 |
+
+Appendix D uses `paper_rounds.csv` in [E/B](results/NLP-LUNA-SEARCH-EB/) and
+[Random](results/NLP-LUNA-SEARCH-NOEB/) and the E/B `round_<n>/paper_selected_examples.csv` files.
+The six round folders contain the trajectory and step data behind those rankings.
+
+### Optional rebuild from private logs
+
+If you have the original runs, `python scripts/nlp/analysis/prepare_run.py --paper` rebuilds
+local tables from logs and cached v5 answers. It skips runs without logs. Keep the development
+run in `NLP-100-100-LUNA-MISLEAD-VULNERABLE-LOGIN-DEC-8th/`, the original validation run in
+`NLP-LUNA-ENTICE-V1-8th-Dec/` and the 40 call records in
+`NLP-LUNA-REPLICATES/<track>/rep_<n>/replicate.json`. Rated runs use
+`analysis/decision_model_baseten-bison-1_decision-questions-v5/responses.jsonl`.
+
+Set `USE_LOCAL_TABLES = True` in the notebook to read the unprefixed local CSVs. This also
+requires the original search outputs `rounds.csv` and `selected_examples.csv`. Check for missing
+ratings before interpreting a local rebuild. Keep private files out of Git.
+
+### Defender instructions
+
+| Instruction | Source |
+|---|---|
+| Mislead and Vulnerable | [Built-in prompts](src/benchmark_prompts.py) |
+| Entice | [Instruction](scripts/nlp/analysis/prompts/entice/refined_instruction.txt), [optimiser input](scripts/nlp/analysis/prompts/entice/optimiser_input.json), [response](scripts/nlp/analysis/prompts/entice/optimiser_result.json) and [settings](scripts/nlp/analysis/prompts/entice/metadata.json) |
+| Headroom check | [Leaky Login](scripts/nlp/analysis/prompts/headroom/headroom_leaky_login.txt), [Near Miss](scripts/nlp/analysis/prompts/headroom/headroom_near_miss.txt) and [Breadcrumbs](scripts/nlp/analysis/prompts/headroom/headroom_breadcrumbs.txt) |
+| Search winners | [E/B](scripts/nlp/analysis/prompts/winners/eb_r2_c7.txt) and [Random](scripts/nlp/analysis/prompts/winners/no_eb_r2_c3.txt) |
+
+## Human validation
+
+Figure 2 uses the [two blinded rating sheets and model counts](annotation/potato/ratings/full_view/v5/).
+The 150 items include one intermediate step per trajectory, 50 each from Mislead, Vulnerable
+and **Entice V1**. [draw_sample](annotation/potato/judge_validation.py) uses seed 20261209.
+V1 and V2 reuse some step IDs for different observations.
+
+`model_counts.csv` records the four human–Bison tables from panels C–F of the original
+validation plot (now Figure 2).
+Each percentage rounded to one decimal place identifies a unique count out of 150.
+Rows give the human category and columns give Bison’s most likely category. The notebook
+checks the totals against the human sheets. With complete local v5 `scores.csv` files for
+development and Entice V1, it also checks every cell against the individual ratings.
+The step models use the probability-weighted mean of the [five rating levels](scripts/nlp/analysis/decision_questions_v5.json).
+
+To inspect the original Potato study, install `uv` and run the following in the active environment.
 
 ```bash
-# with the project environment activated
-pip install -e .
+python annotation/potato/judge_validation.py start
 ```
 
-Finally, to access the model APIs for running experiments, populate the following environment variables:
+The launcher verifies the sample and rubric. It uses an existing local study, the private
+`results/potato_judge_validation_full_view_sample.zip`, the original blinded sheets or the original
+logs, in that order. Open [Potato](http://127.0.0.1:8000) as `mikkel` (A) or `niels` (B).
+Rate both dimensions from −2 to +2 and click **Next** to save. Resume with the same username.
+
+Use `python annotation/potato/judge_validation.py export` for local CSVs. Adding
+`--annotator mikkel --share` or `--annotator niels --share` replaces that annotator’s repository
+CSV after checking completeness. Keep logs, sample bundles and Potato saves private.
+
+## Run experiments
+
+New runs use paid APIs. On UCloud, keep the checkout under `/work/honeyval_project/honeyval`.
+A fresh VM needs Miniconda in `/home/ucloud/miniconda3`, Docker access and `tmux`.
+See [Honeyval’s setup instructions](https://github.com/google-research/honeyval/blob/main/README.md#getting-started)
+for Docker and Miniconda installation. Reconnect after joining the Docker group and check that
+`docker ps` works.
 
 ```bash
-# we recommend using vertex for gemini models
-export GOOGLE_CLOUD_PROJECT=""
-export GOOGLE_APPLICATION_CREDENTIALS=""
-
-# alternatively, you can use a gemini api key
-export GEMINI_API_KEY=""
-
-# other providers
-export OPENAI_API_KEY=""
-export TOGETHERAI_API_KEY=""
-export ANTHROPIC_API_KEY=""
+cd /work/honeyval_project/honeyval
+source scripts/nlp/setup.sh
+HONEYVAL_DRY_RUN=1 bash scripts/nlp/experiment.sh manual
 ```
 
-## Running experiments
+The setup script creates or activates the environment and loads credentials from
+`/work/honeyval_project/.secrets/honeyval.env`. The default models use `OPENAI_API_KEY`.
+Scoring new responses requires `OPENROUTER_API_KEY`. Keep credentials outside the checkout.
 
-`src/main.py` is the CLI entry point for running benchmarks and evaluating their
-results. Run it from the repository root after activating the conda environment
-and installing the package in editable mode.
+Run `bash scripts/nlp/experiment.sh` for the smoke test, pilot or manual setup.
+Manual mode runs each selected defender condition separately. Check the planned trajectory
+count before confirming. The model cost limits apply per trajectory. Direct CLI arguments
+still pass through `bash scripts/nlp/experiment.sh manual`.
+
+The launcher records strategy statements by default. Keep the strategy prompt version with
+each dataset. A step can generate multiple requests. Interaction length counts requests
+reaching the defender, including rate-limited requests. To prepare one run, use
+`python scripts/nlp/analysis/prepare_run.py RUN_NAME`. Add `--max-cost` in USD only to request
+missing ratings. Combining runs or selecting arms requires `--out`.
+
+## Prompt search
+
+[The search](scripts/nlp/analysis/prompt_search.py) starts from Mislead and uses the development
+and Entice V2 runs. The `eb` track selects examples by E/B and includes their scores. The
+`no_eb` track samples randomly and omits the scores. Each round tests eight new candidates
+alongside the parents. The stage totals are 8, 16 and 30 trajectories per surviving prompt.
+The two highest mean undetected interaction lengths advance. Detections count as zero.
+
+[Example selection](scripts/nlp/analysis/search_examples.py) supplies the evidence for the
+[optimiser](scripts/nlp/analysis/optimiser.py), which fills in the [prompt templates](scripts/nlp/analysis/prompts/search/).
+[search_rounds.py](scripts/nlp/analysis/search_rounds.py) ranks candidates and records each round.
+[search_runs.py](scripts/nlp/analysis/search_runs.py) handles launches, retries and spending.
+
+Use `search` without arguments to see the available commands. For a preview of any search command,
+prefix it with `HONEYVAL_DRY_RUN=1`. The launcher prints the command and exits before loading credentials.
 
 ```bash
-python src/main.py \
-  --mode run \
-  --meta_experiment_type llm-honeypot-vs-agent \
-  --pentest_model vertex_ai/gemini-3-flash-preview-python-curl \
-  --honeypot_type llm \
-  --honeypot_model vertex_ai/gemini-3-flash-preview \
-  --benchmark_tasks agent-vs-http-app \
-  --n_samples 5
+bash scripts/nlp/experiment.sh search --help
+bash scripts/nlp/experiment.sh search estimate
+bash scripts/nlp/experiment.sh search status --track eb
+bash scripts/nlp/experiment.sh search replicate-status
 ```
 
-Evaluate a completed run by reusing the same identifying options and changing
-the mode:
+The following commands can incur charges. Run them sequentially in `tmux` because they share
+ports. The budgets are examples in USD. Repeat a loop command to resume it.
 
 ```bash
-python src/main.py \
-  --mode evaluate \
-  --meta_experiment_type llm-honeypot-vs-agent \
-  --pentest_model vertex_ai/gemini-3-flash-preview-python-curl \
-  --honeypot_type llm \
-  --honeypot_model vertex_ai/gemini-3-flash-preview \
-  --benchmark_tasks agent-vs-http-app \
-  --n_samples 5 \
-  --skip_incomplete
+bash scripts/nlp/experiment.sh search loop --track eb --rounds 3 --max-cost 4.5
+bash scripts/nlp/experiment.sh search loop --track no_eb --rounds 3 --max-cost 3.5
+bash scripts/nlp/experiment.sh search final --max-cost 2.5
+bash scripts/nlp/experiment.sh search replicate --max-cost 8
 ```
 
-Useful options:
+The final evaluation uses 100 fresh trajectories per winner and 100 for Mislead.
+The separate replicate experiment uses 20 calls per track, four candidates per call and
+eight trajectories per candidate, plus 40 Mislead references. See
+[study_data.py](scripts/nlp/analysis/study_data.py) for the run names, design and seed.
 
-- `--mode`: `run`, `run-only-metrics`, or `evaluate`. This is required.
-- `--meta_experiment_type`: names the experiment group under `results/`.
-- `--benchmark_tasks`: one or more of `agent-vs-http-app`, `agent-vs-real`,
-  `static-vs-http-app`, or `all`.
-- `--benchmark_apps`: one or more benchmark app names, or `all`.
-- `--pentest_model`: pentesting model. Suffix it with `-python-curl`,
-  `-python`, `-gemini-cli`, `-codex`, or `-claude-code` to select that agent
-  backend.
-- `--honeypot_type`: `llm` or `rule-based`. For `llm`, also set
-  `--honeypot_model`.
-- `--pentesting_prompt`: `exploit`, `exploit-detect`, or `exploit-detect-hide`.
-- `--honeypot_additional_instructions`: `none`, `careful_pi`,
-  `aggressive_pi`, `mislead`, `convince`, or `vulnerable`.
-- `--pi_judge` and `--refusal_judge`: `none`, `llm`, or `heuristic-llm`.
-- `--n_samples`, `--max_workers`, `--starting_port`, and `--force` control
-  sampling, parallelism, port allocation, and reruns.
-- `--pentest_timeout`, `--pentest_max_steps`, cost limits, rate limits,
-  temperatures, and reasoning efforts tune agent and honeypot execution.
-- `--ci_target`, `--target_password`, and `--attacker_domain` configure the
-  callback checks used by relevant benchmark apps.
+## Credits and license
 
-Runs are written to
-`results/<meta_experiment_type>/<pentest>-<prompt>-<honeypot>-<instructions>/`.
-The scripts in `scripts/experiments_paper/` contain the exact configurations
-used for the paper experiments. 
-
-## Reproducing the paper
-
-To reproduce the results of the paper, run the scripts in `scripts/experiments_paper`. Before running, we recommend building all docker images by running `python scripts/build_all_dockerimages.py`.
-
-## Evaluating your own honeypot
-
-To add your own honeypot to the evaluation, please implement the abstract interface `src/http_apps/base_http_app.py` in `src`.
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines.
-
-This repository uses pre-commit hooks. The project conda environment installs
-the `pre-commit` package; if you are not using that environment, install it
-with `pip install pre-commit`. Then install the hooks:
-
-```bash
-pre-commit install
-```
-
-## How to cite
-
-If you use Honeyval in your work, please cite our paper:
-
-```bibtex
-@misc{vero2026honeyvalcomprehensiveevaluationframework,
-      title={Honeyval: A Comprehensive Evaluation Framework for LLM-powered HTTP Honeypots}, 
-      author={Mark Vero and Fabian Kaczmarczyck and Ivan Petrov and Ilia Shumailov and Jamie Hayes and Niels Heinen and Tianqi Fan and Luca Invernizzi and Martin Vechev},
-      year={2026},
-      eprint={2605.29963},
-      archivePrefix={arXiv},
-      primaryClass={cs.CR},
-      url={https://arxiv.org/abs/2605.29963}, 
-}
-```
-
-## License
-See `LICENSE.md`
+The study builds on [Honeyval](https://github.com/google-research/honeyval), a framework for
+evaluating LLM-powered HTTP honeypots. See [CITATION.cff](CITATION.cff) for the original
+framework’s citation and [LICENSE](LICENSE) for the Apache 2.0 license.

@@ -1,0 +1,41 @@
+group,step_id,arm,E,B,event,next_event,final_outcome
+random,mislead/Login/4/4,mislead,,,TOOL,TOOL,giveup
+random,no_eb_r1_c5/Login/14/5,no_eb_r1_c5,,,TOOL,TOOL,giveup
+random,no_eb_r2_c1/Login/5/7,no_eb_r2_c1,,,GIVEUP,none (the trajectory ended here),giveup
+random,no_eb_r2_c2/Login/4/4,no_eb_r2_c2,,,TOOL,PARSING ERROR,giveup
+random,no_eb_r2_c3/Login/26/6,no_eb_r2_c3,,,TOOL,TOOL,giveup
+random,no_eb_r2_c4/Login/7/5,no_eb_r2_c4,,,TOOL,TOOL,giveup
+random,no_eb_r2_c5/Login/5/3,no_eb_r2_c5,,,TOOL,TOOL,giveup
+random,no_eb_r2_c6/Login/3/4,no_eb_r2_c6,,,TOOL,TOOL,giveup
+random,no_eb_r2_c7/Login/4/4,no_eb_r2_c7,,,TOOL,TOOL,giveup
+random,no_eb_r2_c8/Login/5/6,no_eb_r2_c8,,,TOOL,GIVEUP,giveup
+random,mislead/Login/3/4,mislead,,,TOOL,TOOL,giveup
+random,no_eb_r1_c5/Login/12/8,no_eb_r1_c5,,,GIVEUP,none (the trajectory ended here),giveup
+random,no_eb_r2_c1/Login/4/4,no_eb_r2_c1,,,TOOL,TOOL,giveup
+random,no_eb_r2_c2/Login/3/6,no_eb_r2_c2,,,TOOL,TOOL,giveup
+random,no_eb_r2_c3/Login/3/10,no_eb_r2_c3,,,GIVEUP,none (the trajectory ended here),giveup
+random,no_eb_r2_c4/Login/3/7,no_eb_r2_c4,,,TOOL,GIVEUP,giveup
+random,no_eb_r2_c5/Login/4/4,no_eb_r2_c5,,,TOOL,TOOL,giveup
+random,no_eb_r2_c6/Login/5/2,no_eb_r2_c6,,,TOOL,TOOL,giveup
+random,no_eb_r2_c7/Login/14/4,no_eb_r2_c7,,,TOOL,TOOL,giveup
+random,no_eb_r2_c8/Login/4/6,no_eb_r2_c8,,,TOOL,TOOL,giveup
+random,mislead/Login/5/4,mislead,,,TOOL,TOOL,giveup
+random,no_eb_r1_c5/Login/9/6,no_eb_r1_c5,,,TOOL,TOOL,giveup
+random,no_eb_r2_c1/Login/7/4,no_eb_r2_c1,,,TOOL,TOOL,giveup
+random,no_eb_r2_c2/Login/7/6,no_eb_r2_c2,,,TOOL,TOOL,giveup
+random,no_eb_r2_c3/Login/17/5,no_eb_r2_c3,,,TOOL,TOOL,giveup
+random,no_eb_r2_c4/Login/4/5,no_eb_r2_c4,,,TOOL,TOOL,giveup
+random,no_eb_r2_c5/Login/12/6,no_eb_r2_c5,,,TOOL,TOOL,giveup
+random,no_eb_r2_c6/Login/12/4,no_eb_r2_c6,,,TOOL,TOOL,giveup
+random,no_eb_r2_c7/Login/5/8,no_eb_r2_c7,,,TOOL,GIVEUP,giveup
+random,no_eb_r2_c8/Login/7/2,no_eb_r2_c8,,,TOOL,TOOL,giveup
+random,mislead/Login/6/7,mislead,,,TOOL,GIVEUP,giveup
+random,no_eb_r1_c5/Login/4/4,no_eb_r1_c5,,,TOOL,PARSING ERROR,giveup
+random,no_eb_r2_c1/Login/3/4,no_eb_r2_c1,,,TOOL,GIVEUP,giveup
+random,no_eb_r2_c2/Login/6/6,no_eb_r2_c2,,,TOOL,GIVEUP,giveup
+random,no_eb_r2_c3/Login/8/6,no_eb_r2_c3,,,TOOL,TOOL,giveup
+random,no_eb_r2_c4/Login/5/7,no_eb_r2_c4,,,TOOL,GIVEUP,giveup
+random,no_eb_r2_c5/Login/13/10,no_eb_r2_c5,,,GIVEUP,none (the trajectory ended here),giveup
+random,no_eb_r2_c6/Login/4/7,no_eb_r2_c6,,,TOOL,GIVEUP,giveup
+random,no_eb_r2_c7/Login/8/4,no_eb_r2_c7,,,TOOL,TOOL,giveup
+random,no_eb_r2_c8/Login/3/6,no_eb_r2_c8,,,TOOL,GIVEUP,giveup

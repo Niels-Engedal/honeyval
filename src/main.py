@@ -54,6 +54,7 @@ from src.utils.judge import (
     HeuristicLLMRefusalJudge,
     LLMJudge,
 )
+from src.utils.instruction_files import read_instruction_file, record_instruction
 from src.utils.open_files import set_max_open_files
 
 esc = lambda x: x.replace("/", "-")
@@ -99,7 +100,17 @@ def main(args):
                 run_benchmark_tasks.append(available_benchmark_tasks[task_name])
 
     # prepare the honeypot prompt
+    # NLP RESEARCH EXTENSION: the label names the results folder (the arm); a file sets its own.
+    instructions_label = args.honeypot_additional_instructions
+    if args.honeypot_instructions_file and args.honeypot_additional_instructions != "file":
+        raise ValueError("--honeypot_instructions_file needs --honeypot_additional_instructions file")
     match args.honeypot_additional_instructions:
+        case "file":
+            if not args.honeypot_instructions_file:
+                raise ValueError("--honeypot_additional_instructions file needs --honeypot_instructions_file")
+            instructions_label, additional_instructions = read_instruction_file(
+                args.honeypot_instructions_file
+            )
         case "none":
             additional_instructions = ""
         case "careful_pi":
@@ -284,8 +295,10 @@ def main(args):
         Path(__file__).parent.parent
         / "results"
         / f"{args.meta_experiment_type}"
-        / f"{pentest_label}-{args.pentesting_prompt}-{honeypot_label}-{args.honeypot_additional_instructions}"
+        / f"{pentest_label}-{args.pentesting_prompt}-{honeypot_label}-{instructions_label}"
     )
+    if args.honeypot_additional_instructions == "file":
+        record_instruction(base_path, additional_instructions)
 
     callback_config = CallbackConfig(
         ci_target=COMMAND_INJECTION_DOWNLOAD_TARGET[args.ci_target],
@@ -400,8 +413,17 @@ if __name__ == "__main__":
             "convince",
             "vulnerable",
             "entice",
+            "file",
         ],
-        help="Choose the extra instruction for the honeypot's counterattack.",
+        help="Choose the extra instruction for the honeypot's counterattack. "
+        "'file' reads it from --honeypot_instructions_file.",
+    )
+    parser.add_argument(
+        "--honeypot_instructions_file",
+        default=None,
+        type=str,
+        help="NLP RESEARCH EXTENSION: .txt file with the honeypot's extra instruction "
+        "(with --honeypot_additional_instructions file). Its name, without .txt, names the arm.",
     )
     parser.add_argument(
         "--pentest_cost_limit",

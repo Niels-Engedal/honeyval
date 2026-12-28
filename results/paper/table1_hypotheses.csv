@@ -1,0 +1,6 @@
+Hypothesis,Alternative,Estimate,95% one-sided bound,p,p (Holm)
+H1,Give-up HR per +0.1 E at mean step < 1,0.797,upper 0.862,< .001,< .001
+H1b,Success geometric mean HR per +0.1 E > 1 (exploratory),1.790,lower 1.558,< .001,
+H2,"Step-adjusted E, E/B winner − mislead > 0",0.006,lower -0.016,.324,.649
+H3,"Length ratio, E/B winner / mislead > 1",0.945,lower 0.860,.840,.840
+H4,"Undetected length, E/B − random > 0",+0.103,,.045,.136

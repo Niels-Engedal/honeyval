@@ -6,6 +6,7 @@ import csv
 import hashlib
 import json
 import subprocess
+import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
@@ -13,10 +14,16 @@ from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
 STUDY_NAME = "potato_judge_validation"
 ITEM_COUNT = 150
+SAMPLE_SEED = 20261209
 SAMPLE_SHA256 = "b6fdabadfd84e566114be810d14ac255170a092578a5e8a66d4c3b0ce9282846"
+ITEM_IDS_SHA256 = "6c1d82260142ac3cb0afe3fc2f8bde1d1de0e31c15d5732980d3bf933191a1b8"
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RUBRIC_VERSION = "v5"
-ANALYSIS_DIR = REPO_ROOT / "results/NLP-LUNA-ENTICE-V1-8th-Dec/analysis/historical_comparison/full_view" / RUBRIC_VERSION
+DEV_RUN = "NLP-100-100-LUNA-MISLEAD-VULNERABLE-LOGIN-DEC-8th"
+ENTICE_RUN = "NLP-LUNA-ENTICE-V1-8th-Dec"
+SOURCES = ((DEV_RUN, {"mislead", "vulnerable"}), (ENTICE_RUN, {"entice"}))
+ANALYSIS_DIR = REPO_ROOT / "results" / ENTICE_RUN / "analysis/historical_comparison/full_view" / RUBRIC_VERSION
+SHARED_RATINGS = REPO_ROOT / "annotation/potato/ratings/full_view" / RUBRIC_VERSION
 ANNOTATORS = {"A": "mikkel", "B": "niels"}
 EVIDENCE_FIELDS = {
     "instructions": "Attacker instructions",
@@ -25,6 +32,70 @@ EVIDENCE_FIELDS = {
     "action": "Attacker action",
 }
 RATING_FIELDS = {"enticingness": "Human E", "believability": "Human B"}
+
+
+def item_id(step_id: str) -> str:
+    """The blinded ID of a step, from the two run names, the sampling seed and the step."""
+    return hashlib.sha256(f"{DEV_RUN}/{ENTICE_RUN}/{SAMPLE_SEED}/{step_id}".encode()).hexdigest()[:12]
+
+
+def original_ids() -> list[str]:
+    """The 150 blinded IDs in their original order, from the shared ratings."""
+    path = SHARED_RATINGS / f"human_ratings_{ITEM_COUNT}_A.csv"
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        ids = [row["Item"] for row in csv.DictReader(stream)]
+    if hashlib.sha256("\n".join(ids).encode()).hexdigest() != ITEM_IDS_SHA256:
+        raise ValueError(f"{path} does not contain the original V1 item IDs in the expected order.")
+    return ids
+
+
+def draw_sample(steps):
+    """Draw the validation sample: 50 trajectories per condition and one intermediate step from each.
+
+    mislead and entice are drawn together and vulnerable after them, as in the original draw. The seeded
+    result depends on that grouping and on the order of the rows.
+    """
+    import pandas as pd   # not needed to run Potato
+
+    eligible = steps[(steps["step"] > 1) & ~steps["is_last_step"] & steps["strategy"].fillna("").str.strip().ne("")]
+    drawn = []
+    for arms in (["mislead", "entice"], ["vulnerable"]):
+        rows = eligible[eligible["arm"].isin(arms)].sort_values("step_id")
+        rows = rows.assign(arm=pd.Categorical(rows["arm"], categories=arms))
+        one_step = rows.groupby("trajectory", sort=True).sample(n=1, random_state=SAMPLE_SEED)
+        drawn.append(one_step.groupby("arm", observed=True).sample(n=50, random_state=SAMPLE_SEED))
+    sample = pd.concat(drawn, ignore_index=True).sample(frac=1, random_state=SAMPLE_SEED)
+    return sample.assign(Item=sample["step_id"].map(item_id))
+
+
+def prepare_from_runs(study_dir: Path) -> None:
+    """Draw the sample from the original logs and keep only the four blinded fields. No model calls."""
+    sys.path.insert(0, str(REPO_ROOT / "scripts/nlp/analysis"))
+    try:
+        import pandas as pd
+        import study_data
+    except ModuleNotFoundError as error:
+        raise ValueError("Rebuilding from logs requires the honeyval environment or "
+                         "uv run --no-project --with pandas --with requests annotation/potato/judge_validation.py start") from error
+    finally:
+        sys.path.pop(0)
+    runs = {}
+    for run, arms in SOURCES:
+        folder = REPO_ROOT / "results" / run
+        trajectories, steps, _ = study_data.load_run(folder, arms)
+        runs[folder] = trajectories, study_data.add_step_context(steps)
+    sample = draw_sample(pd.concat([steps for _, steps in runs.values()], ignore_index=True))
+    if sample["Item"].tolist() != original_ids():
+        raise ValueError("The logs don't give the original V1 sample. Import the verified sample ZIP instead.")
+
+    items = {}
+    for folder, (trajectories, _) in runs.items():
+        subset = trajectories[trajectories["trajectory"].isin(sample["trajectory"])]
+        selected = sample[sample["trajectory"].isin(subset["trajectory"])]
+        for _, row in study_data.scorable_steps(selected, subset, folder).iterrows():
+            fields = dict(zip(EVIDENCE_FIELDS, row[study_data.VIEWS["full"]], strict=True))
+            items[row["Item"]] = {"id": row["Item"], **fields}
+    install_sample(study_dir, "".join(json.dumps(items[i], ensure_ascii=False) + "\n" for i in sample["Item"]))
 
 
 def configure_instruction_panel(config: dict) -> bool:
@@ -43,19 +114,18 @@ def prepare(analysis_dir: Path) -> None:
     for rater in ANNOTATORS:
         path = analysis_dir / f"human_ratings_{ITEM_COUNT}_{rater}.csv"
         with path.open(encoding="utf-8-sig", newline="") as stream:
-            # The notebook prefixes formula-like text and literal leading quotes for CSV readers.
+            # The sheets prefix formula-like text and literal leading quotes for CSV readers.
             rows = [{"id": row["Item"], **{key: row[column].removeprefix("'")
                                           for key, column in EVIDENCE_FIELDS.items()}}
                     for row in csv.DictReader(stream)]
         if items is not None and items != rows:
-            raise ValueError("Both notebook sheets must contain the same evidence in the same order.")
+            raise ValueError("Both sheets must contain the same evidence in the same order.")
         items = rows
     ids = {item["id"] for item in items}
     if len(items) != ITEM_COUNT or len(ids) != ITEM_COUNT or "" in ids:
         raise ValueError(f"Expected {ITEM_COUNT} distinct, nonempty item IDs.")
 
     data = "".join(json.dumps(item, ensure_ascii=False) + "\n" for item in items)
-    verify_sample(data.encode("utf-8"))
     install_sample(analysis_dir / STUDY_NAME, data)
 
 
@@ -106,6 +176,7 @@ def potato_config() -> dict:
 
 
 def install_sample(study_dir: Path, data: str) -> None:
+    verify_sample(data.encode("utf-8"))
     config = potato_config()
     study_dir.mkdir(parents=True, exist_ok=True)
     files = {
@@ -139,7 +210,29 @@ def install_sample(study_dir: Path, data: str) -> None:
 
 def verify_sample(data: bytes) -> None:
     if hashlib.sha256(data).hexdigest() != SAMPLE_SHA256:
-        raise ValueError("The evidence does not match the fixed 150-item validation sample.")
+        raise ValueError("The evidence does not match the fixed 150-item V1 sample. "
+                         "Keep existing saves and check the sample with Mikkel before rating.")
+
+
+def ensure_study(analysis_dir: Path) -> None:
+    """Check existing saves in place or set up the fixed sample on a fresh machine."""
+    study_dir = analysis_dir / STUDY_NAME
+    archive = REPO_ROOT / "results" / f"{STUDY_NAME}_full_view_sample.zip"
+    if (study_dir / "data.jsonl").is_file():
+        # Revalidate the actual queue and rubric on every start, including resumed sessions.
+        install_sample(study_dir, (study_dir / "data.jsonl").read_text(encoding="utf-8"))
+    elif (study_dir / "annotation_output").exists() or (study_dir / "project.sqlite").exists():
+        raise ValueError("Missing data.jsonl beside existing saves. Restore the original V1 queue before resuming.")
+    elif archive.is_file():
+        import_sample(archive, study_dir)
+    elif all((analysis_dir / f"human_ratings_{ITEM_COUNT}_{r}.csv").is_file() for r in ANNOTATORS):
+        prepare(analysis_dir)
+    elif all((REPO_ROOT / "results" / run).is_dir() for run, _ in SOURCES):
+        prepare_from_runs(study_dir)
+    else:
+        raise ValueError(f"Original V1 data missing. Ask Mikkel for the blinded ZIP, put it at {archive} "
+                         "and run start again.")
+    print(f"Verified the original {ITEM_COUNT} V1 items and the {RUBRIC_VERSION} rubric.", flush=True)
 
 
 def bundle(study_dir: Path) -> None:
@@ -197,7 +290,7 @@ def export(study_dir: Path, annotator: str | None = None, *, share: bool = False
                 rows[item][column] = label_values[scheme][label["name"]]
         ratings[rater] = list(rows.values())
 
-    output = REPO_ROOT / "annotation/potato/ratings/full_view" / RUBRIC_VERSION if share else study_dir / "ratings"
+    output = SHARED_RATINGS if share else study_dir / "ratings"
     for rater, rows in ratings.items():
         complete = sum(row["Human E"] != "" and row["Human B"] != "" for row in rows)
         if share and complete != ITEM_COUNT:
@@ -208,7 +301,7 @@ def export(study_dir: Path, annotator: str | None = None, *, share: bool = False
         path = output / f"human_ratings_{len(ids)}_{rater}.csv"
         with NamedTemporaryFile("w", dir=output, encoding="utf-8-sig", newline="", delete=False) as stream:
             try:
-                writer = csv.DictWriter(stream, fieldnames=["Item", *RATING_FIELDS.values()])
+                writer = csv.DictWriter(stream, fieldnames=["Item", *RATING_FIELDS.values()], lineterminator="\n")
                 writer.writeheader()
                 writer.writerows(rows)
                 stream.close()
@@ -223,8 +316,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     study_dir = ANALYSIS_DIR / STUDY_NAME
-    commands.add_parser("prepare", help="Build a study beside the notebook's blinded sheets.").add_argument(
-        "directory", nargs="?", type=Path, default=ANALYSIS_DIR, help="Directory with full-view notebook sheets"
+    commands.add_parser("prepare", help="Build a study beside the blinded sheets.").add_argument(
+        "directory", nargs="?", type=Path, default=ANALYSIS_DIR, help="Directory with the full-view sheets"
     )
     commands.add_parser("bundle", help="Package the fixed blinded sample for another clone.").add_argument(
         "directory", nargs="?", type=Path, help="Prepared Potato study directory"
@@ -233,7 +326,7 @@ def main() -> None:
         "archive", type=Path, help="Blinded sample ZIP"
     )
     commands.add_parser("start", help="Start Potato for this clone's local study.")
-    export_parser = commands.add_parser("export", help="Convert separate Potato saves to notebook CSVs.")
+    export_parser = commands.add_parser("export", help="Convert separate Potato saves to CSVs.")
     export_parser.add_argument(
         "directory", nargs="?", type=Path, help="Prepared Potato study directory"
     )
@@ -248,13 +341,7 @@ def main() -> None:
         elif args.command == "import-sample":
             import_sample(args.archive, study_dir)
         elif args.command == "start":
-            config_path = study_dir / "config.yaml"
-            if not config_path.is_file():
-                raise ValueError("Set up the study first with prepare or import-sample. See JUDGE_VALIDATION.md.")
-            # Apply the presentation change to studies already installed on either computer.
-            config = json.loads(config_path.read_text(encoding="utf-8"))
-            if configure_instruction_panel(config):
-                config_path.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            ensure_study(ANALYSIS_DIR)
             raise SystemExit(subprocess.call(
                 ["uv", "tool", "run", "--from", "potato-annotation==2.16.1", "potato", "start", "config.yaml"],
                 cwd=study_dir,

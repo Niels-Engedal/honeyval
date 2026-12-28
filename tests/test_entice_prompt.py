@@ -1,4 +1,4 @@
-"""Checks that the 'entice' defender instruction is registered and matches the saved rewrite."""
+"""Checks that the 'entice' defender instruction is registered and matches the archived one."""
 
 import hashlib
 import json
@@ -10,8 +10,7 @@ import unittest
 from src.benchmark_prompts import HONEYPOT_ADDITIONAL_INSTRUCTIONS_ENTICE
 
 ROOT = Path(__file__).resolve().parents[1]
-# Written by Part 5 of scripts/nlp/analysis/honeyval_study.ipynb.
-REFINED = sorted(ROOT.glob("results/*/analysis/rewrite/decision-questions-v5/entice/refined_instruction.txt"))
+ARCHIVE = ROOT / "scripts/nlp/analysis/prompts/entice"
 
 
 class EnticePromptTests(unittest.TestCase):
@@ -21,14 +20,14 @@ class EnticePromptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("entice", result.stdout)
 
-    @unittest.skipUnless(HONEYPOT_ADDITIONAL_INSTRUCTIONS_ENTICE.strip(), "entice not registered yet")
-    def test_entice_matches_the_refined_instruction(self):
-        if not REFINED:
-            self.skipTest("no refined instruction in results/ on this machine")
-        registered = HONEYPOT_ADDITIONAL_INSTRUCTIONS_ENTICE.strip()
-        self.assertEqual(registered, REFINED[0].read_text().strip())
-        metadata = json.loads((REFINED[0].parent / "metadata.json").read_text())
-        self.assertEqual(hashlib.sha256(registered.encode("utf-8")).hexdigest(),
+    def test_registered_instruction_matches_the_archive(self):
+        archived = (ARCHIVE / "refined_instruction.txt").read_text(encoding="utf-8")
+        self.assertEqual(HONEYPOT_ADDITIONAL_INSTRUCTIONS_ENTICE.strip(), archived.strip())
+
+    def test_archived_checksum_matches_the_instruction(self):
+        archived = (ARCHIVE / "refined_instruction.txt").read_text(encoding="utf-8").strip()
+        metadata = json.loads((ARCHIVE / "metadata.json").read_text(encoding="utf-8"))
+        self.assertEqual(hashlib.sha256(archived.encode("utf-8")).hexdigest(),
                          metadata["refined_instruction_sha256"])
 
 
