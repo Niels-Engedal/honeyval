@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Honeyval experiments and prompt search. See README_NLP.md.
+# Honeyval experiments and prompt search. See README.md.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

@@ -3,7 +3,7 @@
 
 Use estimate to preview the design, loop to run one track and status to check progress.
 The eb track selects examples by E/B and includes their scores. The no_eb track samples
-randomly without scores. See README_NLP.md for the study inputs and commands.
+randomly without scores. See README.md for the study inputs and commands.
 """
 
 import argparse
